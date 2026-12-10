@@ -7,8 +7,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { ApiError, enc, explain, groupPath, request, upload, write, getAll } from '../api/client';
 import { connection, useConnection } from '../api/connection';
-import { relPath, spaceKey, useKey, useWikiSpace, type Tree, type WikiSpace } from '../api/hooks';
-import type { Issue, Member, MergeRequest, WikiAttachment, WikiPage } from '../api/types';
+import { refreshAfterWrite, relPath, spaceKey, useKey, useWikiSpace, type Tree, type WikiSpace } from '../api/hooks';
+import type { Issue, Member, MergeRequest, WikiAttachment, WikiPage, WikiPageMeta } from '../api/types';
 import { Icon, Segmented } from '../components/ui';
 import { countWords, readingMinutes } from '../lib/format';
 import { mdRender, findAnchor } from '../lib/markdown/render';
@@ -34,6 +34,8 @@ const draftKey = (spaceKey: string, slug: string | null) => {
   return `gle-draft|${c.mode === 'live' ? c.base : 'demo'}|${spaceKey}|${slug ?? '(new page)'}`;
 };
 interface Draft { title: string; content: string; base: string; at: number }
+/** Slugs for link checks; null while the page list is loading, so no link is reported missing yet. */
+const slugSet = (pages: WikiPageMeta[] | null) => (pages ? new Set(pages.map((p) => p.slug)) : null);
 const readDraft = (k: string): Draft | null => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const writeDraft = (k: string, d: Draft) => { try { localStorage.setItem(k, JSON.stringify(d)); return true; } catch { return false; } };
 const dropDraft = (k: string) => { try { localStorage.removeItem(k); } catch { /* storage unavailable */ } };
@@ -72,7 +74,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
 
   // For a new page the wiki can be changed before saving.
   const [targetKey, setTargetKey] = useState(space.key);
-  const target = useWikiSpace(tree, targetKey).data ?? space;
+  const target = useWikiSpace(tree, targetKey).space ?? space;
   const targetRef = useRef(target);
 
   // What the page looked like when it was opened or last saved; "unsaved changes" compares against it.
@@ -104,7 +106,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   const dirty = doc !== baseline.content || title !== baseline.title;
   const ctxSlug = isNew ? pageSlug(title) : page!.slug;
   const rendered = useMemo(() => mdRender(doc, renderContext(tree, target, ctxSlug, true)), [doc, tree, target, ctxSlug]);
-  const checks = useMemo(() => checkMarkdown(doc, { slugs: new Set(target.pages.map((p) => p.slug)), curSlug: ctxSlug }), [doc, target, ctxSlug]);
+  const checks = useMemo(() => checkMarkdown(doc, { slugs: slugSet(target.pages), curSlug: ctxSlug }), [doc, target, ctxSlug]);
 
   /* ---- latest values for the editor's callbacks ---- */
   const latest = useRef({ save: () => {}, togglePreview: () => {}, upload: (_f: File[], _at?: number) => {} });
@@ -197,7 +199,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
               latest.current.upload(files, view2.posAtCoords({ x: e.clientX, y: e.clientY }) ?? undefined);
               return true;
             },
-            checks: (d) => checkMarkdown(d, { slugs: new Set(targetRef.current.pages.map((p) => p.slug)), curSlug: '' }),
+            checks: (d) => checkMarkdown(d, { slugs: slugSet(targetRef.current.pages), curSlug: '' }),
           },
         }),
       }),
@@ -355,7 +357,8 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
       setBaseline({ content, title: t });
       setTheirs(null);
       toast(isNew ? `Created “${saved.title}”` : `Saved “${saved.title}”`);
-      await qc.invalidateQueries({ queryKey: [key] });
+      // The page list follows at once; the slow list reload runs in the background.
+      await refreshAfterWrite(qc, key, { space: target.key, removed: isNew ? undefined : page!.slug, added: saved });
       navigate(pageUrl(target, saved.slug), { replace: true });
     } catch (e) {
       setBanner({ tone: 'bad', text: e instanceof ApiError ? e.message : String(e) });

@@ -12,22 +12,27 @@ import type { RenderContext } from '../lib/markdown/render';
 export function WikiWorkspace() {
   const { space: key = '' } = useParams();
   const tree = useTree();
-  const space = useWikiSpace(tree.data, key);
+  const wiki = useWikiSpace(tree.data, key);
+  const space = wiki.space;
   useEffect(() => {
     document.body.classList.add('wk-open');
     return () => document.body.classList.remove('wk-open');
   }, []);
   let body;
-  if (tree.error || space.error) body = <div className="wk-empty"><ErrorBox error={tree.error || space.error} onRetry={() => { tree.refetch(); space.refetch(); }} /></div>;
-  else if (!tree.data || !space.data) body = <div className="wk-empty"><div className="sk"><div style={{ width: '40%' }} /><div style={{ width: '80%' }} /><div style={{ width: '65%' }} /></div></div>;
+  if (tree.error) body = <div className="wk-empty"><ErrorBox error={tree.error} onRetry={() => tree.refetch()} /></div>;
+  else if (wiki.unknown) body = <div className="wk-empty"><ErrorBox error={new Error('This wiki is not part of the current group tree.')} /></div>;
+  else if (!tree.data || !space) body = <div className="wk-empty"><div className="sk"><div style={{ width: '40%' }} /><div style={{ width: '80%' }} /><div style={{ width: '65%' }} /></div></div>;
   else {
-    const home = (space.data.pages.find((p) => p.slug === 'home') || space.data.pages[0])?.slug;
+    // The page list can take very long on large wikis, so the start page never waits for it:
+    // without the list, go to "home" (GitLab's default); the reader offers another page if that is missing.
+    const home = space.pages ? (space.pages.find((p) => p.slug === 'home') || space.pages[0])?.slug : 'home';
+    const list = { error: wiki.listError, retry: () => { wiki.retryList(); } };
     body = (
       <Routes>
-        <Route index element={home ? <Navigate to={`page/${home}`} replace /> : <Reader tree={tree.data} space={space.data} />} />
-        <Route path="page/*" element={<Reader tree={tree.data} space={space.data} />} />
-        <Route path="edit/*" element={<Editor tree={tree.data} space={space.data} />} />
-        <Route path="new" element={<Editor tree={tree.data} space={space.data} isNew />} />
+        <Route index element={home ? <Navigate to={`page/${home}`} replace /> : <Reader tree={tree.data} space={space} list={list} />} />
+        <Route path="page/*" element={<Reader tree={tree.data} space={space} list={list} />} />
+        <Route path="edit/*" element={<Editor tree={tree.data} space={space} />} />
+        <Route path="new" element={<Editor tree={tree.data} space={space} isNew />} />
       </Routes>
     );
   }
@@ -40,7 +45,7 @@ export const pageUrl = (s: WikiSpace, slug: string, mode: 'page' | 'edit' = 'pag
 
 export function renderContext(tree: Tree, space: WikiSpace, curSlug: string, tasks: boolean): RenderContext {
   return {
-    slugs: new Set(space.pages.map((p) => p.slug)),
+    slugs: space.pages ? new Set(space.pages.map((p) => p.slug)) : null,
     curSlug,
     projectId: space.type === 'project' ? space.id : null,
     tasks,

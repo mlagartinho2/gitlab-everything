@@ -1,6 +1,7 @@
 import { QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { DAY, HOUR, byDate } from '../lib/format';
+import { applyPageChange } from '../lib/wiki/tree';
 import { get, getAll, groupPath, write } from './client';
 import { connection, useConnection, type Connection } from './connection';
 import type { GitLabEvent, Group, Issue, Member, MergeRequest, Pipeline, Project, WikiPageMeta } from './types';
@@ -151,9 +152,12 @@ export interface WikiSpace {
   path: string;
   web: string;
   base: string; // API path to the wiki, e.g. /projects/1011/wikis
-  pages: WikiPageMeta[];
+  /** The page list, or null while it is still loading (`GET …/wikis` can take ~50 s on large wikis). */
+  pages: WikiPageMeta[] | null;
   error?: number | string;
 }
+/** A wiki whose page list has loaded (or failed, with `pages` empty and `error` set). */
+export type LoadedWikiSpace = WikiSpace & { pages: WikiPageMeta[] };
 export const spaceKey = (type: 'group' | 'project', id: number) => `${type}-${id}`;
 export function parseSpaceKey(k: string): { type: 'group' | 'project'; id: number } | null {
   const m = /^(group|project)-(\d+)$/.exec(k);
@@ -174,7 +178,7 @@ export function useWikiSpaces(tree: Tree, scope: Scope) {
   const key = useKey();
   return useQuery({
     queryKey: [key, 'wikis', scope.type, scope.id],
-    queryFn: async (): Promise<WikiSpace[]> => {
+    queryFn: async (): Promise<LoadedWikiSpace[]> => {
       const spaces: Omit<WikiSpace, 'pages'>[] = [];
       if (scope.type === 'group') {
         for (const g of tree.groups.filter((x) => inGroup(x.full_path, scope)).slice(0, 25)) spaces.push(spaceFor(tree, spaceKey('group', g.id))!);
@@ -183,23 +187,58 @@ export function useWikiSpaces(tree: Tree, scope: Scope) {
         spaces.push(spaceFor(tree, spaceKey('project', p.id))!);
       }
       return Promise.all(spaces.map((s) =>
-        get<WikiPageMeta[]>(s.base).then((pages) => ({ ...s, pages: Array.isArray(pages) ? pages : [] }))
-          .catch((e) => ({ ...s, pages: [], error: e.status || 'failed' }))));
+        get<WikiPageMeta[]>(s.base).then((pages): LoadedWikiSpace => ({ ...s, pages: Array.isArray(pages) ? pages : [] }))
+          .catch((e): LoadedWikiSpace => ({ ...s, pages: [], error: e.status || 'failed' }))));
     },
   });
 }
+/** Query key of a wiki's page list. */
+export const wikiPagesKey = (conn: string, space: string) => [conn, 'wiki', space];
+
+/**
+ * One wiki for the full-screen workspace. The wiki itself (name, API base) comes straight from the
+ * group tree, so pages can load at once; its page list loads separately and is `null` until it arrives.
+ * Nothing should wait on the list before showing a page.
+ */
 export function useWikiSpace(tree: Tree | undefined, key: string) {
   const k = useKey();
-  return useQuery({
-    queryKey: [k, 'wiki', key],
-    enabled: !!tree,
-    queryFn: async (): Promise<WikiSpace> => {
-      const s = spaceFor(tree!, key);
-      if (!s) throw new Error('This wiki is not part of the current group tree.');
-      const pages = await get<WikiPageMeta[]>(s.base);
-      return { ...s, pages };
+  const meta = useMemo(() => (tree ? spaceFor(tree, key) : null), [tree, key]);
+  const list = useQuery({
+    queryKey: wikiPagesKey(k, key),
+    enabled: !!meta,
+    queryFn: async () => {
+      const pages = await get<WikiPageMeta[]>(meta!.base);
+      return Array.isArray(pages) ? pages : [];
     },
   });
+  const space = useMemo((): WikiSpace | null => (meta ? { ...meta, pages: list.data ?? null } : null), [meta, list.data]);
+  return {
+    space,
+    /** The tree is loaded but this wiki is not part of it. */
+    unknown: !!tree && !meta,
+    listError: list.error,
+    retryList: list.refetch,
+  };
+}
+
+/** What a wiki write changed, so the cached page list can follow without waiting for a reload. */
+export interface WikiChange {
+  space: string;
+  removed?: string;
+  added?: WikiPageMeta;
+}
+/**
+ * After a write: patch the cached page list right away, refresh other queries (awaited, so the page
+ * shows the new content), and reload wiki page lists in the background, because on large wikis that
+ * takes long and nothing should wait on it.
+ */
+export async function refreshAfterWrite(qc: QueryClient, conn: string, change?: WikiChange) {
+  if (change) {
+    qc.setQueryData<WikiPageMeta[]>(wikiPagesKey(conn, change.space), (l) => (l ? applyPageChange(l, change) : l));
+  }
+  const isWikiList = (q: { queryKey: readonly unknown[] }) => q.queryKey[1] === 'wiki' || q.queryKey[1] === 'wikis';
+  void qc.invalidateQueries({ queryKey: [conn], predicate: isWikiList });
+  await qc.invalidateQueries({ queryKey: [conn], predicate: (q) => !isWikiList(q) });
 }
 
 /* ---------- writes ---------- */
@@ -207,9 +246,9 @@ export function useWikiSpace(tree: Tree | undefined, key: string) {
 export function useWrite() {
   const qc = useQueryClient();
   const key = useKey();
-  return useCallback(async <T,>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) => {
+  return useCallback(async <T,>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, change?: WikiChange) => {
     const out = await write<T>(method, path, body);
-    await qc.invalidateQueries({ queryKey: [key] });
+    await refreshAfterWrite(qc, key, change);
     return out;
   }, [qc, key]);
 }

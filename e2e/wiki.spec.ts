@@ -140,3 +140,48 @@ test('offers to restore a draft kept in the browser', async ({ page }) => {
   expect(await source(page)).toContain('Draft line kept across reloads');
   await expect(page.locator('#wk-status')).toContainText('Unsaved changes');
 });
+
+/** Makes the demo page list slow (like a large wiki on a real GitLab) and adds generated pages. */
+async function slowWikiList(page: Page, listDelayMs = 8000, extraPages = 2000) {
+  await page.addInitScript((s) => localStorage.setItem('gle-demo-wiki', JSON.stringify(s)), { listDelayMs, extraPages });
+}
+
+test('opens a page before the page list arrives', async ({ page }) => {
+  await slowWikiList(page);
+  await page.goto('/wiki/group-1/page/release-process');
+  await expect(page.locator('h1.pt')).toHaveText('Release process', { timeout: 4000 });
+  await expect(page.locator('#wk-tree-loading')).toBeVisible();
+
+  // Links are not marked as missing while the list is unknown, and they still open.
+  await page.goto('/wiki/group-1/page/home');
+  await expect(page.locator('h1.pt')).toHaveText('Engineering handbook', { timeout: 4000 });
+  await expect(page.locator('#wk-md a.wl.broken')).toHaveCount(0);
+  await page.locator('#wk-md a.wl', { hasText: 'On-call rotation' }).click();
+  await expect(page.locator('h1.pt')).toHaveText('On-call rotation', { timeout: 4000 });
+
+  // Then the tree fills in, including the generated pages.
+  await expect(page.locator('#wk-tree .pl', { hasText: 'Release process' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#wk-tree-loading')).toHaveCount(0);
+  await expect(page.locator('#wk-tree .pnode.dir', { hasText: 'library' })).toBeVisible();
+});
+
+test('opens the start page of a wiki without waiting for the list', async ({ page }) => {
+  await slowWikiList(page);
+  await page.goto('/wiki/group-1');
+  await expect(page).toHaveURL(/\/wiki\/group-1\/page\/home$/);
+  await expect(page.locator('h1.pt')).toHaveText('Engineering handbook', { timeout: 4000 });
+});
+
+test('the editor opens and suggests pages once the list arrives', async ({ page }) => {
+  await slowWikiList(page, 5000, 0);
+  await page.goto('/wiki/group-1/edit/home');
+  await expect(page.locator('.cm-editor')).toBeVisible({ timeout: 4000 });
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type('\n[[');
+  await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('Loading pages');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(5500);
+  await page.keyboard.type('Rel');
+  await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('Release process');
+});

@@ -144,6 +144,8 @@ Rules:
 
 **Demo data** (`api/mock/data.ts`) is built from a fixed seed: the same company every time, with dates relative to now. Writes change the in-memory data until the page reloads. Endpoints the demo does not model return 404 with a message saying so.
 
+To try large, slow wikis in demo mode, set `localStorage['gle-demo-wiki']` to JSON such as `{"listDelayMs":8000,"extraPages":2000}`: `listDelayMs` delays only the wiki page lists (`GET …/wikis`), `extraPages` adds nested pages under `library/` to the Engineering handbook group wiki. The end-to-end tests use this.
+
 ## 5. API client, caching and writes
 
 `api/client.ts`:
@@ -161,7 +163,7 @@ Rules:
 
 - Default `staleTime` 60 s (tree: 5 min), one retry, no refetch on window focus.
 - `useGet` / `useGetAll` for single endpoints; dedicated hooks for multi-request data (pipelines, members, events, wiki spaces).
-- **Writes go through `useWrite()`**, which invalidates every query of the current connection afterwards. This is deliberately simple: correctness over minimal refetching.
+- **Writes go through `useWrite()`** (or `refreshAfterWrite()` for writes made with `write()` directly), which invalidates every query of the current connection afterwards and waits for them. This is deliberately simple: correctness over minimal refetching. The one exception is wiki page lists (`GET …/wikis`, which can take ~50 s on large wikis): a wiki write patches the cached list right away (page added, removed or renamed) and the lists reload in the background without being waited for.
 - The refresh button in the top bar invalidates everything.
 
 Fan-out limits (protect large instances):
@@ -242,6 +244,12 @@ Demo or live, URL, token, root group, *remember*. *Test connection* checks `/ver
 ## 8. Wiki workspace
 
 The workspace replaces the whole screen (`.wk`, fixed, full viewport). *Portal* returns to the Wiki tab of the wiki's owner.
+
+**Large wikis.** `GET …/wikis` returns every page in one response and is slow on large wikis (see `docs/design/wiki-performance.md`), so nothing in the workspace waits for it. `useWikiSpace` takes the wiki itself (name, API base) from the group tree and loads the page list separately; `WikiSpace.pages` is `null` until it arrives. Until then:
+- The requested page loads straight away; a wiki opened without a page goes to `home`. If `home` does not exist, the not-found message offers the wiki's first page once the list is known.
+- The page list shows *Loading pages…*, or the error with *Retry*.
+- Links to other pages are never marked as missing and open the page directly; a missing page shows the not-found message with *Create*.
+- In the editor, `[[` suggestions show *Loading pages…* and still offer a new page; the missing-page check is skipped.
 
 ### 8.1 Reader
 - **Top bar:** back to portal, page-list toggle, wiki switcher (every group and project wiki in the tree), breadcrumbs, renderer switch (live mode: *Portal* or *GitLab*), full-width toggle, New page, Delete (two-step), Open in GitLab (live), Edit (also the **E** key).
@@ -407,8 +415,8 @@ Token scopes: `read_api` for everything read-only; `api` for writes.
 
 | Layer | Location | Covers |
 | --- | --- | --- |
-| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references), tables, checks, diff, link resolution, demo router (tree, wiki CRUD, issue close, MR approve) |
-| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer, members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree |
+| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), tables, checks, diff, link resolution, page list updates after writes, demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings) |
+| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer, members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in |
 
 Run `npm test` and `npm run e2e` before every merge. New features need a unit test for any logic in `lib/` and an end-to-end step for the user-visible flow.
 

@@ -65,4 +65,9 @@ describe('mdRender', () => {
     expect(out).toContain('class="mermaid-box"');
     expect(out).toContain('hljs-keyword');
   });
+
+  it('marks wiki links missing only when the page list is known', () => {
+    expect(html('[a](nope)', { slugs: new Set(['home']) })).toContain('class="wl broken"');
+    expect(html('[a](nope)', { slugs: null })).toContain('class="wl"');
+  });
 });

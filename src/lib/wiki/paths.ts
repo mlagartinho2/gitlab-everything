@@ -13,12 +13,16 @@ export const isExternal = (h: string) => /^(https?:|mailto:|tel:)/i.test(h);
 export const isUpload = (h: string) => /^\/?uploads\//.test(h);
 
 export interface ResolveContext {
-  slugs: Set<string>;
+  /** Every page slug in the wiki, or null while the page list is still loading. */
+  slugs: Set<string> | null;
   curSlug?: string;
 }
 
-/** Resolves a relative link in a wiki page to a page slug in the same wiki. */
-export function resolveWiki(ctx: ResolveContext, href: string) {
+/**
+ * Resolves a relative link in a wiki page to a page slug in the same wiki. `exists` is null when the
+ * page list is not known yet: the link is then taken as written and never reported as missing.
+ */
+export function resolveWiki(ctx: ResolveContext, href: string): { slug: string; anchor: string; exists: boolean | null } {
   let h = String(href).trim();
   let anchor = '';
   const k = h.indexOf('#');
@@ -29,6 +33,7 @@ export function resolveWiki(ctx: ResolveContext, href: string) {
   h = h.replace(/^\.\//, '').replace(/^\//, '').replace(/\.md$/i, '');
   try { h = decodeURIComponent(h); } catch { /* keep as is */ }
   const { slugs, curSlug } = ctx;
+  if (!slugs) return { slug: h, anchor, exists: null };
   if (!slugs.has(h) && curSlug && curSlug.includes('/')) {
     const dir = curSlug.slice(0, curSlug.lastIndexOf('/'));
     if (slugs.has(`${dir}/${h}`)) h = `${dir}/${h}`;
