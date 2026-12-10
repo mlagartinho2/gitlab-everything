@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify';
 import { isUpload } from '../wiki/paths';
+import { diagramBlock } from './mermaid';
 import { renderMath } from './extras';
 
 /**
@@ -30,9 +31,8 @@ export function sanitizeGitLabHtml(html: string, opts: { base: string; wikiWeb: 
   root.querySelectorAll('input').forEach((i) => (i.type === 'checkbox' ? i.setAttribute('disabled', '') : i.remove()));
   root.querySelectorAll('pre[lang="mermaid"], pre.language-mermaid, pre[data-canonical-lang="mermaid"]').forEach((pre) => {
     const d = doc.createElement('div');
-    d.className = 'mermaid-box';
-    d.setAttribute('data-mermaid', pre.textContent || '');
-    pre.replaceWith(d);
+    d.innerHTML = diagramBlock(pre.textContent || '');
+    pre.replaceWith(d.firstElementChild!);
   });
   root.querySelectorAll('code.js-render-math, [data-math-style]').forEach((c) => {
     const s = doc.createElement('span');

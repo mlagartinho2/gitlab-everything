@@ -4,6 +4,7 @@ import { syntaxTree } from '@codemirror/language';
 import type { EditorView } from '@codemirror/view';
 import type { Issue, Member, MergeRequest, WikiPageMeta } from '../../api/types';
 import { EMOJI } from '../../lib/markdown/extras';
+import { DIAGRAMS } from '../../lib/markdown/mermaid';
 import { pageSlug } from '../../lib/wiki/paths';
 import { COMMANDS, type CommandId } from './commands';
 
@@ -20,12 +21,12 @@ export interface CompletionData {
   run: (id: string, view: EditorView) => boolean;
 }
 
-export const SLASH: { id: CommandId | 'upload'; label: string; detail: string }[] = [
+export const SLASH: { id: CommandId | 'upload'; label: string; detail: string; group?: string }[] = [
   { id: 'h1', label: 'Heading 1', detail: 'Large section heading' }, { id: 'h2', label: 'Heading 2', detail: 'Medium section heading' }, { id: 'h3', label: 'Heading 3', detail: 'Small section heading' },
   { id: 'ul', label: 'Bulleted list', detail: 'Simple list' }, { id: 'ol', label: 'Numbered list', detail: 'Ordered steps' }, { id: 'task', label: 'Task list', detail: 'Checkboxes readers can tick' },
   { id: 'quote', label: 'Quote', detail: 'Quoted text' }, { id: 'codeblock', label: 'Code block', detail: 'Syntax-highlighted code' }, { id: 'table3', label: 'Table', detail: '3 columns, 2 rows' },
   { id: 'hr', label: 'Divider', detail: 'Horizontal rule' }, { id: 'upload', label: 'Image or file', detail: 'Upload and link an attachment' }, { id: 'pagelink', label: 'Link to a page', detail: 'Another page in this wiki' },
-  { id: 'mermaid', label: 'Flowchart', detail: 'Mermaid diagram' }, { id: 'sequence', label: 'Sequence diagram', detail: 'Mermaid sequence diagram' }, { id: 'math', label: 'Math block', detail: 'LaTeX equation' },
+  ...DIAGRAMS.map((d) => ({ id: d.id, label: d.label, detail: d.hint, group: 'Diagrams' })), { id: 'math', label: 'Math block', detail: 'LaTeX equation' },
   { id: 'mathInline', label: 'Inline math', detail: 'Equation inside a sentence' }, { id: 'details', label: 'Collapsible section', detail: 'Hidden until expanded' },
   { id: 'note', label: 'Note', detail: 'Blue callout' }, { id: 'tip', label: 'Tip', detail: 'Green callout' }, { id: 'important', label: 'Important', detail: 'Purple callout' },
   { id: 'warning', label: 'Warning', detail: 'Amber callout' }, { id: 'caution', label: 'Caution', detail: 'Red callout' }, { id: 'toc', label: 'Table of contents', detail: 'Built from the headings' },

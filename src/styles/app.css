@@ -435,7 +435,7 @@ kbd{font:500 11px/1 var(--f-mono);background:var(--sunken);border:1px solid var(
 .md h1{font-size:27px} .md h2{font-size:22px;padding-bottom:.3em;border-bottom:1px solid var(--line)} .md h3{font-size:18.5px} .md h4{font-size:16px} .md h5{font-size:14.5px} .md h6{font-size:13.5px;color:var(--muted)}
 .md .anchor{position:absolute;left:-1.1em;padding-right:.3em;text-decoration:none;color:var(--faint);opacity:0;font-weight:400}
 .md h1:hover .anchor,.md h2:hover .anchor,.md h3:hover .anchor,.md h4:hover .anchor,.md .anchor:focus{opacity:1}
-.md p,.md ul,.md ol,.md blockquote,.md .code,.md .tbl-x,.md details,.md .alert,.md .mermaid-box,.md .math-block,.md nav.toc{margin:0 0 1.05em}
+.md p,.md ul,.md ol,.md blockquote,.md .code,.md .tbl-x,.md details,.md .alert,.md .math-block,.md nav.toc{margin:0 0 1.05em}
 .md ul,.md ol{padding-left:1.6em}
 .md li{margin:.2em 0}
 .md li>ul,.md li>ol{margin:.2em 0}
@@ -474,9 +474,14 @@ kbd{font:500 11px/1 var(--f-mono);background:var(--sunken);border:1px solid var(
 .md nav.toc{border:1px solid var(--line);border-radius:9px;padding:10px 16px;background:var(--surface)}
 .md nav.toc .toc-t{font:600 11px/1 var(--f-mono);text-transform:uppercase;letter-spacing:.08em;color:var(--faint);margin-bottom:6px}
 .md nav.toc ul{margin:0;padding-left:1.1em}
-.md .mermaid-box{overflow-x:auto;text-align:center;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
-.md .mermaid-box svg{max-width:100%;height:auto}
-.md .mm-err{color:var(--bad);font-size:13px;text-align:left;margin:8px 0 0}
+.md .code-acts{display:flex;gap:2px}
+.md .diagram{background:var(--surface)}
+.md .diagram-out{overflow-x:auto}
+.md .diagram-out svg{display:block;margin:0 auto;padding:12px;max-width:100%;height:auto}
+.md .diagram[data-drawn]:not(.show-code) pre{display:none}
+.md .diagram[data-state="stale"] .diagram-out svg{opacity:.45}
+.md .diagram-err{margin:0;padding:6px 12px;font-size:12px;color:var(--bad);border-bottom:1px solid var(--line)}
+.md .diagram.show-code pre{border-top:1px solid var(--line)}
 .md .math-block{overflow-x:auto;text-align:center;font-size:1.08em}
 .md .ref{display:inline-flex;align-items:center;font:.86em var(--f-mono);background:var(--info-bg);color:var(--info);border-radius:5px;padding:.05em .4em;text-decoration:none}
 .md a.ref:hover{text-decoration:underline}
@@ -533,3 +538,129 @@ kbd{font:500 11px/1 var(--f-mono);background:var(--sunken);border:1px solid var(
   .kv{grid-template-columns:minmax(0,1fr)} .kv dt{margin-top:6px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ---------- rich text (ProseMirror), ported from Arch ---------- */
+.rich-host { position: relative; overflow: auto; flex: 1; min-height: 0; }
+.rich-host > p.muted { padding: 14px 18px; }
+.rich-ed { padding: 14px 18px 40px; min-height: 100%; outline: none; white-space: pre-wrap; word-wrap: break-word; font-variant-ligatures: none; caret-color: var(--fg); }
+.rich-ed.is-empty::before { content: attr(data-placeholder); position: absolute; color: var(--faint); pointer-events: none; }
+.rich-ed li > .tt > p, .rich-ed li > p { margin: 0; }
+.rich-ed li.task { display: flex; gap: 0.5em; align-items: baseline; }
+.rich-ed li.task > .tt { flex: 1; min-width: 0; }
+.rich-ed li.task.done > .tt { color: var(--faint); text-decoration: line-through; }
+.rich-ed li.task > input { margin: 0; }
+.rich-ed td p, .rich-ed th p { margin: 0; }
+.rich-ed table { margin: 40px 0 0.9em; } /* room for the table bar above it */
+.rich-ed .selectedCell { background: var(--sel); }
+.rich-ed pre.rich-code { border: 1px solid var(--line); border-radius: 9px; background: var(--sunken); padding: 10px 12px; font: 13px/1.5 var(--f-mono); margin: 0 0 0.9em; white-space: pre-wrap; }
+.rich-ed pre.rich-code[data-language]::before { content: attr(data-language); display: block; font-size: 11px; color: var(--faint); margin-bottom: 4px; }
+.rich-ed pre.rich-raw { position: relative; border: 1px dashed var(--line-strong); border-radius: 8px; background: color-mix(in srgb, var(--sunken) 60%, transparent); padding: 22px 12px 10px; font: 12.5px/1.5 var(--f-mono); color: var(--muted); margin: 0 0 0.9em; white-space: pre-wrap; }
+.rich-ed pre.rich-raw::before { content: 'Markdown'; position: absolute; top: 4px; left: 12px; font: 600 10px var(--f-body); letter-spacing: 0.05em; text-transform: uppercase; color: var(--faint); }
+.rich-ed .ref.bad { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+.rich-ed hr.ProseMirror-selectednode, .rich-ed img.ProseMirror-selectednode { outline: 2px solid var(--accent); }
+.rich-ed .ProseMirror-gapcursor { display: none; pointer-events: none; position: absolute; }
+.rich-ed .ProseMirror-gapcursor::after { content: ''; display: block; position: absolute; top: -2px; width: 20px; border-top: 1px solid var(--fg); animation: rich-blink 1.1s steps(2, start) infinite; }
+.rich-ed.ProseMirror-focused .ProseMirror-gapcursor { display: block; }
+@keyframes rich-blink { to { visibility: hidden; } }
+.rich-table-bar { position: absolute; z-index: 20; display: flex; align-items: center; gap: 1px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 2px; }
+.rich-table-bar .tb { height: 26px; min-width: 26px; font-size: 12px; padding: 0 6px; }
+.rich-table-bar .sep { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
+.rich-suggest { position: absolute; z-index: 30; display: flex; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; font-size: 13px; overflow: hidden; }
+.rich-suggest-list { min-width: 260px; max-width: 420px; max-height: 260px; overflow: auto; padding: 4px; }
+.rich-suggest-list > div { display: flex; gap: 10px; align-items: baseline; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.rich-suggest-list > div.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.rich-suggest .lbl { font-family: var(--f-mono); font-size: 12.5px; white-space: nowrap; }
+.rich-suggest .det { margin-left: auto; color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rich-link { position: absolute; z-index: 30; display: flex; gap: 6px; align-items: center; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 6px; }
+.rich-link input { width: 280px; }
+.rich-link-pop { position: absolute; z-index: 25; display: flex; gap: 6px; align-items: center; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 4px 6px 4px 10px; font-size: 12.5px; max-width: 460px; }
+.rich-link-pop a { color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Callouts, collapsible sections and code blocks in rich text (v0.11) */
+.rich-ed .alert { margin: 0 0 0.9em; }
+.rich-ed .alert-t select { border: 0; background: transparent; color: inherit; font: inherit; font-weight: 700; padding: 0 2px; width: auto; cursor: pointer; }
+.rich-ed .alert-body > :last-child { margin-bottom: 0; }
+.rich-ed .rich-details { border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; background: var(--surface); margin: 0 0 0.9em; }
+.rich-ed .rich-details > :last-child { margin-bottom: 0; }
+.rich-ed .rich-summary { font-weight: 600; margin-bottom: 6px; }
+.rich-ed .rich-summary::before { content: '▸ '; color: var(--faint); }
+.rich-ed .rich-codeblock { border: 1px solid var(--line); border-radius: 9px; background: var(--sunken); margin: 0 0 0.9em; overflow: hidden; }
+.rich-ed .rich-code-h { display: flex; align-items: center; padding: 3px 8px; border-bottom: 1px solid var(--line); }
+.rich-ed .rich-code-h select { border: 0; background: transparent; color: var(--faint); font: 11.5px var(--f-mono); width: auto; padding: 0; cursor: pointer; }
+.rich-ed .rich-codeblock pre.rich-code { border: 0; border-radius: 0; margin: 0; font-variant-ligatures: none; }
+.rich-ed .rich-codeblock pre.rich-code::before { display: none; }
+.rich-ed .rich-diagram { border-top: 1px solid var(--line); background: var(--surface); white-space: normal; }
+.rich-ed .rich-diagram .code { border: 0; margin: 0; }
+/* Diagrams (v0.12): the drawing first; with the cursor in the code, code and drawing side by side. */
+.rich-ed .rich-code-h .rich-dg-kind { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: 8px; }
+.rich-ed .rich-code-h .rich-dg-kind:empty { display: none; }
+.rich-ed .rich-code-h .sp { flex: 1; }
+.rich-ed .rich-code-h button { display: none; font-size: 12px; margin-left: 6px; }
+.rich-ed .rich-mermaid:not(.editing) .rich-dg-edit, .rich-ed .rich-mermaid.editing .rich-dg-done { display: inline-block; }
+.rich-ed .rich-mermaid:not(.editing) .rich-code-h select { display: none; }
+.rich-ed .rich-code-src { position: relative; }
+.rich-ed .rich-gutter, .rich-ed .rich-err-line { display: none; }
+.rich-ed .rich-mermaid .rich-diagram { border-top: 0; cursor: default; }
+.rich-ed .rich-mermaid:not(.editing) .rich-code-src { display: none; }
+.rich-ed .rich-mermaid .rich-diagram .diagram-out svg { max-height: 440px; width: auto; }
+.rich-ed .rich-mermaid.editing .rich-code-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); min-height: 220px; }
+.rich-ed .rich-mermaid.editing .rich-code-src { display: flex; border-right: 1px solid var(--line); overflow-x: auto; }
+.rich-ed .rich-mermaid.editing .rich-diagram { display: flex; align-items: center; justify-content: center; position: relative; }
+.rich-ed .rich-mermaid.editing .rich-diagram > .diagram { width: 100%; }
+.rich-ed .rich-mermaid.editing .rich-diagram .diagram-out svg { max-height: 380px; }
+.rich-ed .rich-mermaid.editing .rich-gutter { display: block; flex: none; padding: 10px 8px 10px 10px; font: 13px/1.5 var(--f-mono); color: var(--faint); opacity: 0.7; text-align: right; white-space: pre; user-select: none; }
+.rich-ed .rich-mermaid.editing pre.rich-code { flex: 1; white-space: pre; padding-left: 4px; }
+.rich-ed .rich-mermaid.editing .rich-err-line:not([hidden]) { display: block; position: absolute; left: 0; right: 0; background: color-mix(in srgb, var(--bad) 12%, transparent); border-left: 3px solid var(--bad); pointer-events: none; }
+.rich-ed .rich-diagram .diagram[data-state="stale"] { position: relative; }
+.rich-ed .rich-diagram .diagram[data-state="stale"]::before { content: 'Last good drawing'; position: absolute; top: 8px; right: 10px; font-size: 11px; color: var(--faint); background: var(--sunken); border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; z-index: 1; }
+.rich-ed .rich-diagram .diagram-err { border-bottom: 0; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bad) 6%, var(--surface)); }
+.rich-ed .mk-k { color: var(--j-key); }
+.rich-ed .mk-s { color: var(--j-str); }
+.rich-ed .mk-c { color: var(--j-com); }
+.rich-suggest-prev { width: 300px; padding: 10px 12px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.rich-suggest-prev .det { color: var(--faint); font-size: 12px; white-space: normal; margin: 0; }
+.rich-suggest-prev .pic { border: 1px solid var(--line); border-radius: 7px; height: 170px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.rich-suggest-prev .pic .diagram { border: 0; margin: 0; background: transparent; width: 100%; }
+.rich-suggest-prev .pic .diagram-out svg { max-height: 160px; width: auto; max-width: 100%; padding: 4px; }
+.rich-suggest-prev .pic .diagram-err { display: none; }
+.rich-img { position: relative; display: inline-block; max-width: 100%; }
+.rich-img img { max-width: 100%; }
+.rich-img.ProseMirror-selectednode img { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rich-uploading { display: inline-block; padding: 2px 8px; border-radius: 4px; background: var(--sunken); color: var(--faint); font-size: 12px; }
+
+/* ---------- click to edit a diagram on its drawing (rich text) ---------- */
+.rich-diagram { position: relative; }
+.rich-diagram.dg-clickable g.node, .rich-diagram.dg-clickable g.edgeLabel, .rich-diagram.dg-clickable rect.actor, .rich-diagram.dg-clickable text.actor,
+.rich-diagram.dg-clickable text.messageText, .rich-diagram.dg-clickable [class^="messageLine"], .rich-diagram.dg-clickable .dg-hit { cursor: pointer; }
+.rich-diagram .dg-hit { fill: none !important; stroke: transparent !important; stroke-width: 14px !important; pointer-events: stroke; }
+.rich-diagram .dg-sel { outline: 2px solid var(--accent); outline-offset: 3px; }
+.rich-diagram path.dg-sel { outline: none; stroke: var(--accent) !important; stroke-width: 3px !important; }
+.rich-diagram.dg-connecting g.node { cursor: crosshair; }
+.dg-bar { position: absolute; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px; max-width: 380px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 12px; }
+.dg-bar .dg-text { flex: 1 1 140px; min-width: 120px; padding: 3px 6px; font-size: 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
+.dg-bar select.xs { padding: 2px 4px; font-size: 12px; }
+.dg-bar .dg-del { color: var(--bad); }
+.dg-bar .dg-foot { flex: 1 1 100%; display: flex; align-items: center; gap: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.dg-bar .dg-gap { flex: 1; }
+/* The bar may reach below the block. */
+.rich-ed .rich-codeblock.rich-mermaid { overflow: visible; }
+.rich-ed .rich-mermaid .rich-code-h { border-radius: 9px 9px 0 0; }
+.rich-ed .rich-mermaid:not(.editing) .rich-diagram { border-radius: 0 0 9px 9px; }
+.rich-switch { display: inline-flex; margin-left: 6px; }
+.rich-switch .seg button { padding: 3px 9px; font-size: 12px; }
+.wk-src.is-rich .rich-ed { max-width: none; padding: 22px clamp(16px, 3vw, 40px) 120px; }
+.rich-host button.xs, .dg-bar button.xs { cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; font: 12px var(--f-body); background: var(--surface); color: var(--fg); }
+.rich-host button.xs:hover { border-color: var(--faint); }
+.rich-host button.primary.xs, .dg-bar button.primary.xs { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.rich-host select.xs { border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
+.rich-link input { border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; background: var(--bg); }
+.rich-ed .ref.wl { background: var(--accent-soft); color: var(--accent); }
+.rich-ed .rich-math { cursor: default; }
+.rich-ed .rich-math.ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+.rich-ed .rich-math-input { font: 12.5px var(--f-mono); border: 1px solid var(--accent); border-radius: 4px; padding: 0 4px; background: var(--bg); }
+.rich-ed .rich-rawbox { margin: 0 0 0.9em; }
+.rich-ed .rich-rawbox > pre.rich-raw { margin: 0; }
+.rich-ed .rich-math-block { text-align: center; padding: 8px 0; cursor: default; overflow-x: auto; }
+.rich-ed .rich-rawbox.is-math > pre.rich-raw { display: none; }
+.rich-ed .rich-rawbox.is-math.ProseMirror-selectednode > pre.rich-raw, .rich-ed .rich-rawbox.is-math:focus-within > pre.rich-raw { display: block; }
+.rich-ed .rich-mathblock .rich-diagram .math-block { padding: 14px; text-align: center; overflow-x: auto; }
+.rich-ed pre, .rich-ed code, .rich-ed .rich-gutter { font-variant-ligatures: none; }

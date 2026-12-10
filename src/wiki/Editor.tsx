@@ -3,7 +3,7 @@ import { EditorView } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
 import { lineNumbers } from '@codemirror/view';
 import { openSearchPanel, closeSearchPanel, searchPanelOpen } from '@codemirror/search';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { ApiError, enc, explain, groupPath, request, upload, write, getAll } from '../api/client';
 import { connection, useConnection } from '../api/connection';
@@ -25,6 +25,10 @@ import { editorExtensions, numbersCompartment, wrapCompartment } from './editor/
 import { MarkdownView } from './MarkdownView';
 import { demoUploads, useWikiPrefs, wikiPrefs, type WikiPrefs } from './prefs';
 import { gitlabRenderOptions, pageUrl, renderContext } from './WikiWorkspace';
+import type { RichData, RichHandle, RichSuggestion } from './rich/RichEditor';
+
+/* Rich text (ProseMirror) loads the first time someone switches to it. */
+const RichEditor = lazy(() => import('./rich/RichEditor'));
 
 type Banner = { tone: 'warn' | 'bad' | 'info'; text: ReactNode; actions?: { label: string; run: () => void; danger?: boolean }[] } | null;
 type Menu = { kind: 'heading' | 'code' | 'insert' | 'templates' | 'table'; anchor: HTMLElement } | null;
@@ -94,6 +98,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   const [showTemplates, setShowTemplates] = useState(isNew && !baseline.content);
   const [gitlabHtml, setGitlabHtml] = useState<{ html: string } | { error: string } | null>(null);
   const view = useRef<EditorView | null>(null);
+  const rich = useRef<RichHandle | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const previewMd = useRef<HTMLDivElement>(null);
@@ -101,7 +106,9 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   const timers = useRef<Record<string, number>>({});
   const debounce = (k: string, ms: number, fn: () => void) => { window.clearTimeout(timers.current[k]); timers.current[k] = window.setTimeout(fn, ms); };
 
-  const viewMode: WikiPrefs['view'] = narrow && prefs.view === 'split' ? 'write' : prefs.view;
+  const isRich = prefs.rich;
+  // Rich text replaces the Markdown source and its preview: Write and Changes only.
+  const viewMode: WikiPrefs['view'] = isRich ? (prefs.view === 'changes' ? 'changes' : 'write') : narrow && prefs.view === 'split' ? 'write' : prefs.view;
   const dk = draftKey(targetKey, page?.slug ?? null);
   const dirty = doc !== baseline.content || title !== baseline.title;
   const ctxSlug = isNew ? pageSlug(title) : page!.slug;
@@ -112,7 +119,19 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   const latest = useRef({ save: () => {}, togglePreview: () => {}, upload: (_f: File[], _at?: number) => {} });
 
   /* ---- uploads ---- */
+  /** Uploads one file to the wiki's attachments (demo: kept in this tab) and returns its Markdown link. */
+  const uploadOne = useCallback(async (f: File) => {
+    const img = /^image\//.test(f.type);
+    if (connection.get().mode === 'demo') {
+      const path = `uploads/${Math.random().toString(16).slice(2, 10)}/${f.name.replace(/[^\w.-]+/g, '_')}`;
+      demoUploads.set(path, URL.createObjectURL(f));
+      return { md: `${img ? '!' : ''}[${f.name}](${path})`, url: path, image: img, name: f.name };
+    }
+    const a = await upload<WikiAttachment>(`${targetRef.current.base}/attachments`, f);
+    return { md: a.link?.markdown || `${img ? '!' : ''}[${a.file_name}](${a.file_path})`, url: a.link?.url || a.file_path, image: img, name: a.file_name };
+  }, []);
   const uploadFiles = useCallback(async (files: File[], at?: number) => {
+    if (wikiPrefs.get().rich) { rich.current?.upload(files); return; }
     const v = view.current;
     if (!v || !files.length) return;
     if (at != null) v.dispatch({ selection: { anchor: at } });
@@ -125,25 +144,16 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
         if (i >= 0) v.dispatch({ changes: { from: i, to: i + ph.length, insert: text } });
       };
       try {
-        let md: string;
-        if (connection.get().mode === 'demo') {
-          const path = `uploads/${Math.random().toString(16).slice(2, 10)}/${f.name.replace(/[^\w.-]+/g, '_')}`;
-          demoUploads.set(path, URL.createObjectURL(f));
-          md = `${img ? '!' : ''}[${f.name}](${path})`;
-        } else {
-          const a = await upload<WikiAttachment>(`${targetRef.current.base}/attachments`, f);
-          md = a.link?.markdown || `${img ? '!' : ''}[${a.file_name}](${a.file_path})`;
-        }
-        replacePh(md);
+        replacePh((await uploadOne(f)).md);
       } catch (e) {
         replacePh('');
         toast((e as Error).message, true);
       }
     }
-  }, [toast]);
+  }, [toast, uploadOne]);
 
-  /* ---- create CodeMirror once ---- */
-  useEffect(() => {
+  /* ---- what the editors suggest: pages, issues, merge requests, people (loaded once per wiki) ---- */
+  const [sources] = useState(() => {
     const projectOf = () => (targetRef.current.type === 'project' ? targetRef.current.id : null);
     const apiBase = () => (targetRef.current.type === 'project' ? `/projects/${targetRef.current.id}` : groupPath(targetRef.current.id));
     const cache = new Map<string, Promise<unknown[]>>();
@@ -152,13 +162,20 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
       if (!cache.has(ck)) cache.set(ck, getAll<T>(url(), 1).catch(() => []));
       return cache.get(ck) as Promise<T[]>;
     };
-    const completions = wikiCompletions({
+    return {
       pages: () => targetRef.current.pages,
       issues: () => load<Issue>('i', () => `${apiBase()}/issues?state=opened&scope=all&order_by=updated_at`),
       mergeRequests: () => load<MergeRequest>('m', () => `${apiBase()}/merge_requests?state=opened&scope=all&order_by=updated_at`),
       members: () => load<Member>('u', () => `${apiBase()}/members/all`),
-      reference: (sym, pid, iid) => (pid === projectOf() ? `${sym}${iid}` : `${tree.projMap.get(pid)?.path_with_namespace || ''}${sym}${iid}`),
-      projectLabel: (pid) => relPath(tree, tree.projMap.get(pid)?.path_with_namespace),
+      reference: (sym: '#' | '!', pid: number, iid: number) => (pid === projectOf() ? `${sym}${iid}` : `${tree.projMap.get(pid)?.path_with_namespace || ''}${sym}${iid}`),
+      projectLabel: (pid: number) => relPath(tree, tree.projMap.get(pid)?.path_with_namespace),
+    };
+  });
+
+  /* ---- create CodeMirror once ---- */
+  useEffect(() => {
+    const completions = wikiCompletions({
+      ...sources,
       run: (id) => { if (id === 'upload') { document.getElementById('wk-file')?.click(); return true; } return false; },
     });
     const v = new EditorView({
@@ -219,6 +236,34 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
     const v = view.current!;
     v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, selection: { anchor: 0 } });
     setDoc(text);
+    rich.current?.setText(text);
+  };
+  /** Rich text gives back Markdown on every change; the Markdown source follows, so saving, drafts and checks work as before. */
+  const fromRich = (text: string) => {
+    const v = view.current;
+    if (!v || v.state.doc.toString() === text) return;
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } });
+  };
+  const richData: RichData = {
+    people: async (q) => (await sources.members()).filter((u) => !q || u.username.toLowerCase().includes(q.toLowerCase()) || u.name.toLowerCase().includes(q.toLowerCase()))
+      .map((u): RichSuggestion => ({ insert: `@${u.username} `, label: `@${u.username}`, detail: u.name })),
+    issues: async (q) => refs('#', await sources.issues(), q),
+    mergeRequests: async (q) => refs('!', await sources.mergeRequests(), q),
+    pages: (q) => (target.pages ?? []).filter((pg) => !q || pg.title.toLowerCase().includes(q.toLowerCase()) || pg.slug.toLowerCase().includes(q.toLowerCase()))
+      .slice(0, 8).map((pg): RichSuggestion => ({ insert: pg.title, link: pg.slug, label: pg.title, detail: pg.slug })),
+    upload: (f) => uploadOne(f),
+    imageSrc: (src) => (/^(https?:|data:image\/|blob:)/i.test(src) ? src : renderContext(tree, target, ctxSlug, false).upload?.(src) ?? src),
+    notify: (msg) => toast(msg, true),
+  };
+  const refs = (sym: '#' | '!', list: (Issue | MergeRequest)[], q: string) => list
+    .filter((i) => !q || String(i.iid).startsWith(q) || i.title.toLowerCase().includes(q.toLowerCase()))
+    .map((i): RichSuggestion => ({ insert: `${sources.reference(sym, i.project_id, i.iid)} `, label: `${sym}${i.iid}`, detail: `${i.title} · ${sources.projectLabel(i.project_id)}` }));
+  const setRich = (on: boolean) => {
+    if (on === isRich) return;
+    // Rich text opens from the Markdown source as it is now.
+    if (on && view.current) setDoc(view.current.state.doc.toString());
+    wikiPrefs.set({ rich: on });
+    if (!on) requestAnimationFrame(() => view.current?.focus());
   };
 
   /* ---- drafts: offer to restore, then keep one while there are unsaved changes ---- */
@@ -292,7 +337,10 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   }, [viewMode]);
 
   /* ---- actions ---- */
-  const cmd = (id: CommandId) => { const v = view.current; if (v) { COMMANDS[id](v); v.focus(); } };
+  const cmd = (id: CommandId) => {
+    if (isRich) { if (!rich.current?.run(id)) toast('Rich text has no such command. Switch to Markdown to use it.'); return; }
+    const v = view.current; if (v) { COMMANDS[id](v); v.focus(); }
+  };
   const setView = (v: WikiPrefs['view']) => wikiPrefs.set({ view: v });
   const applyTemplate = (id: string, replaceAll: boolean) => {
     const t = TEMPLATES.find((x) => x.id === id);
@@ -422,7 +470,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); view.current?.focus(); } }} />
           <span className="wk-slug" id="wk-slugline">{slugLine}</span>
         </div>
-        <Segmented value={viewMode} onChange={setView} label="View" options={[['write', 'Write'], ['split', 'Split'], ['preview', 'Preview'], ['changes', 'Changes']]} />
+        <Segmented value={viewMode} onChange={setView} label="View" options={isRich ? [['write', 'Write'], ['changes', 'Changes']] : [['write', 'Write'], ['split', 'Split'], ['preview', 'Preview'], ['changes', 'Changes']]} />
         <span className={`wk-status${dirty ? ' dirty' : ''}`} id="wk-status">{status}</span>
         <button className="btn primary" id="wk-save" onClick={() => save()} disabled={saving}><Icon name="check" />{isNew ? 'Create page' : 'Save'}</button>
       </header>
@@ -433,7 +481,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
           {mb('heading', <span style={{ fontWeight: 700 }}>H</span>, 'Heading')}
           {tb('bold', <b>B</b>, `Bold (${MOD}+B)`)}{tb('italic', <i style={{ fontFamily: 'Georgia, serif' }}>I</i>, `Italic (${MOD}+I)`)}
           {tb('strike', <s>S</s>, `Strikethrough (${MOD}+Shift+X)`)}{tb('code', <span className="mono" style={{ fontSize: 11.5 }}>&lt;/&gt;</span>, `Inline code (${MOD}+E)`)}
-          {tb('mark', <mark style={{ background: 'var(--hit)', color: 'inherit', padding: '0 3px', borderRadius: 3 }}>M</mark>, 'Highlight')}
+          {!isRich && tb('mark', <mark style={{ background: 'var(--hit)', color: 'inherit', padding: '0 3px', borderRadius: 3 }}>M</mark>, 'Highlight')}
         </div>
         <div className="tgrp">
           {tb('ul', <Icon name="ul" />, `Bulleted list (${MOD}+Shift+8)`)}{tb('ol', <Icon name="ol" />, `Numbered list (${MOD}+Shift+7)`)}{tb('task', <Icon name="task" />, `Task list (${MOD}+Shift+9)`)}
@@ -445,7 +493,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
           {mb('table', <Icon name="table" />, 'Insert a table')}{mb('code', <Icon name="code" />, 'Code block')}{tb('hr', <Icon name="hr" />, 'Divider')}
           {mb('insert', <><Icon name="plus" /><span style={{ fontWeight: 500 }}>Insert</span></>, 'Insert diagrams, math, callouts and more')}
         </div>
-        {inTable && (
+        {inTable && !isRich && (
           <div className="tgrp ctx" id="wk-tctx"><span className="lbl-t">Table</span>
             {([['rowAbove', <Icon key="u" name="up" />, 'Insert row above'], ['rowBelow', <Icon key="d" name="down" />, 'Insert row below'], ['colLeft', '+◧', 'Insert column left'], ['colRight', '◨+', 'Insert column right'], ['delRow', '−row', 'Delete row'], ['delCol', '−col', 'Delete column']] as const).map(([op, label, t]) => (
               <button key={op} className={`tb${typeof label === 'string' ? ' txt' : ''}`} data-top={op} title={t} aria-label={t} onMouseDown={(e) => e.preventDefault()} onClick={() => runTable(op)}>{label}</button>
@@ -458,11 +506,14 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
         )}
         <span className="tspacer" />
         <div className="tgrp">
-          {mb('templates', <Icon name="tpl" />, 'Templates')}
-          <button className="tb" title={`Find and replace (${MOD}+F)`} aria-label="Find and replace" onMouseDown={(e) => e.preventDefault()}
-            onClick={() => { const v = view.current!; if (searchPanelOpen(v.state)) closeSearchPanel(v); else openSearchPanel(v); }}><Icon name="find" /></button>
-          <button className="tb" aria-pressed={prefs.wrap} title="Wrap long lines" aria-label="Wrap long lines" onClick={() => wikiPrefs.set({ wrap: !prefs.wrap })}><Icon name="wrap" /></button>
-          <button className="tb" aria-pressed={prefs.lineNumbers} title="Line numbers" aria-label="Line numbers" onClick={() => wikiPrefs.set({ lineNumbers: !prefs.lineNumbers })}><Icon name="lines" /></button>
+          {!isRich && <>
+            {mb('templates', <Icon name="tpl" />, 'Templates')}
+            <button className="tb" title={`Find and replace (${MOD}+F)`} aria-label="Find and replace" onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { const v = view.current!; if (searchPanelOpen(v.state)) closeSearchPanel(v); else openSearchPanel(v); }}><Icon name="find" /></button>
+            <button className="tb" aria-pressed={prefs.wrap} title="Wrap long lines" aria-label="Wrap long lines" onClick={() => wikiPrefs.set({ wrap: !prefs.wrap })}><Icon name="wrap" /></button>
+            <button className="tb" aria-pressed={prefs.lineNumbers} title="Line numbers" aria-label="Line numbers" onClick={() => wikiPrefs.set({ lineNumbers: !prefs.lineNumbers })}><Icon name="lines" /></button>
+          </>}
+          <span className="rich-switch" id="wk-mode"><Segmented value={isRich ? 'rich' : 'md'} onChange={(m) => setRich(m === 'rich')} label="Edit as" options={[['md', 'Markdown'], ['rich', 'Rich text']]} /></span>
         </div>
         <div className="tgrp">
           {([['outline', <Icon key="o" name="outline" />, 'Outline'], ['checks', <span key="c" style={{ display: 'contents' }}><Icon name="check" /><span className={`badge ${errors ? 'bad' : checks.length ? '' : 'ok'}`}>{checks.length || '✓'}</span></span>, 'Checks'], ['keys', <Icon key="k" name="keys" />, 'Keyboard shortcuts']] as const).map(([v, l, t]) => (
@@ -484,8 +535,14 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
       )}
 
       <div className={`wk-edit v-${viewMode}${prefs.side ? ' side' : ''}`} id="wk-edit">
-        <section className="wk-pane wk-src" aria-label="Markdown source">
-          <div className="wk-cm" ref={host} />
+        <section className={`wk-pane wk-src${isRich ? ' is-rich' : ''}`} aria-label={isRich ? 'Rich text' : 'Markdown source'}>
+          <div className="wk-cm" ref={host} hidden={isRich} />
+          {isRich && (
+            <Suspense fallback={<p className="muted" style={{ padding: '14px 18px' }}>Loading rich text…</p>}>
+              <RichEditor ref={rich} id="wk-rich" initial={doc} onChange={fromRich} data={richData}
+                placeholder="Write here, or type / for blocks" label="Page text" autoFocus onSave={() => save()} />
+            </Suspense>
+          )}
           {showTemplates && <TemplatePicker onPick={(id) => applyTemplate(id, true)} />}
           <input type="file" id="wk-file" multiple hidden onChange={(e) => { uploadFiles([...(e.target.files || [])]); e.target.value = ''; }} />
         </section>
@@ -507,7 +564,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
       <footer className="wk-statusbar" id="wk-sb">
         <span>Ln {cursor.line + 1}, Col {cursor.col + 1}{cursor.sel ? ` · ${cursor.sel} selected` : ''}{cursor.cursors > 1 ? ` · ${cursor.cursors} cursors` : ''}</span>
         <span>{words.toLocaleString('en')} words</span><span>{doc.length.toLocaleString('en')} characters</span><span>{readingMinutes(words)} min read</span>
-        <span>{doc.split('\n').length} lines</span><span className="r">Markdown · {relPath(tree, target.path)}</span>
+        <span>{doc.split('\n').length} lines</span><span className="r">{isRich ? 'Rich text' : 'Markdown'} · {relPath(tree, target.path)}</span>
       </footer>
 
       {menu && (
@@ -515,12 +572,16 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
           {menu.kind === 'heading' && [0, 1, 2, 3, 4, 5, 6].map((n) => (
             <PopItem key={n} icon={n ? `H${n}` : '¶'} label={n ? <span style={{ fontWeight: 700, fontSize: 17 - n }}>Heading {n}</span> : 'Paragraph'} hint={`${MOD}+Alt+${n}`} onPick={() => { setMenu(null); cmd(`h${n}` as CommandId); }} />
           ))}
-          {menu.kind === 'code' && <><div className="hd">Language</div>{CODE_LANGS.map((l) => <PopItem key={l} label={l} onPick={() => { setMenu(null); codeBlock(view.current!, l === 'plaintext' ? '' : l); }} />)}</>}
-          {menu.kind === 'insert' && INSERT_ITEMS.map((s) => (
-            <PopItem key={s.id} icon={slashIcon(s.id)} label={s.label} hint={s.detail} onPick={() => { setMenu(null); if (s.id === 'upload') document.getElementById('wk-file')?.click(); else cmd(s.id as CommandId); }} />
+          {menu.kind === 'code' && <><div className="hd">Language</div>{CODE_LANGS.map((l) => <PopItem key={l} label={l} onPick={() => { setMenu(null); const lang = l === 'plaintext' ? '' : l; if (isRich) rich.current?.codeBlock(lang); else codeBlock(view.current!, lang); }} />)}</>}
+          {menu.kind === 'insert' && INSERT_ITEMS.map((s, i) => (
+            <div key={s.id} style={{ display: 'contents' }}>
+              {s.group && s.group !== INSERT_ITEMS[i - 1]?.group && <div className="hd">{s.group === 'Diagrams' ? 'Diagrams (Mermaid)' : s.group}</div>}
+              {!s.group && INSERT_ITEMS[i - 1]?.group && <div className="hd">More</div>}
+              <PopItem icon={slashIcon(s.id)} label={s.label} hint={s.detail} onPick={() => { setMenu(null); if (s.id === 'upload') document.getElementById('wk-file')?.click(); else cmd(s.id as CommandId); }} />
+            </div>
           ))}
           {menu.kind === 'templates' && <><div className="hd">Insert a template at the cursor</div>{TEMPLATES.filter((t) => t.body).map((t) => <PopItem key={t.id} icon={<Icon name="tpl" />} label={t.name} onPick={() => { setMenu(null); applyTemplate(t.id, false); }} />)}</>}
-          {menu.kind === 'table' && <TablePicker onPick={(cols, rows) => { setMenu(null); insertTable(view.current!, cols, rows); }} />}
+          {menu.kind === 'table' && <TablePicker onPick={(cols, rows) => { setMenu(null); if (isRich) rich.current?.insertTable(cols, rows); else insertTable(view.current!, cols, rows); }} />}
         </Popover>
       )}
     </>

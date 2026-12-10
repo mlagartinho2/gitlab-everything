@@ -10,9 +10,11 @@ export interface WikiPrefs {
   lineNumbers: boolean;
   syncScroll: boolean;
   renderer: 'portal' | 'gitlab';
+  /** Edit pages as rich text instead of Markdown (Markdown is the default). */
+  rich: boolean;
 }
 const KEY = 'gle-wiki-prefs';
-const defaults: WikiPrefs = { view: 'split', side: '', navOpen: true, wide: true, wrap: true, lineNumbers: true, syncScroll: true, renderer: 'portal' };
+const defaults: WikiPrefs = { view: 'split', side: '', navOpen: true, wide: true, wrap: true, lineNumbers: true, syncScroll: true, renderer: 'portal', rich: false };
 let prefs: WikiPrefs = (() => {
   try { return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return defaults; }
 })();
