@@ -1,6 +1,6 @@
 /* Small presentational building blocks shared by every view. */
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import type { PipelineStatus, User } from '../api/types';
 import { hash, initials } from '../lib/format';
 import { ICONS, type IconName } from '../lib/icons';

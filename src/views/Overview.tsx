@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { latestDefault, scopeProjects, inGroup, useIssues, useMergeRequests, usePipelines, type PipelineRow } from '../api/hooks';
 import { useNames } from '../components/names';
 import { ErrorBox, Icon, Skeleton, StatusIcon, StatusPill, Tag, Tile } from '../components/ui';
@@ -25,7 +25,9 @@ export function Overview({ tree, scope }: ViewProps) {
   const okN = done.filter((p) => p.status === 'success').length;
   const rate = done.length ? Math.round((okN / done.length) * 100) : null;
   const isDraft = (m: { draft?: boolean; title: string }) => m.draft || /^draft:/i.test(m.title);
-  const stale = mrs.data.filter((m) => !isDraft(m) && Date.now() - new Date(m.created_at).getTime() > 7 * DAY)
+  // Age is measured from when the list was fetched, which keeps rendering pure.
+  const now = mrs.dataUpdatedAt;
+  const stale = mrs.data.filter((m) => !isDraft(m) && now - new Date(m.created_at).getTime() > 7 * DAY)
     .sort((a, b) => +new Date(a.created_at) - +new Date(b.created_at));
   const bugs = issues.data.filter((i) => i.labels.includes('bug')).length;
   const sec = issues.data.filter((i) => i.labels.includes('security'));
@@ -39,7 +41,7 @@ export function Overview({ tree, scope }: ViewProps) {
       <li key={`i${i.id}`}><button onClick={() => o.openIssue(i)}><span className="sticon st-bad"><Icon name="shield" /></span><span className="t">{i.title}</span><span className="m">{pname(i.project_id)}#{i.iid} · security · {i.assignees?.length ? 'assigned' : 'unassigned'}</span></button></li>
     )),
     ...stale.slice(0, 4).map((m) => (
-      <li key={`m${m.id}`}><button onClick={() => o.openMergeRequest(m)}><span className="sticon st-warn"><Icon name="merge" /></span><span className="t">{m.title}</span><span className="m">{pname(m.project_id)}!{m.iid} · open {Math.floor((Date.now() - +new Date(m.created_at)) / DAY)} days{m.reviewers?.length ? '' : ' · no reviewer'}</span></button></li>
+      <li key={`m${m.id}`}><button onClick={() => o.openMergeRequest(m)}><span className="sticon st-warn"><Icon name="merge" /></span><span className="t">{m.title}</span><span className="m">{pname(m.project_id)}!{m.iid} · open {Math.floor((now - +new Date(m.created_at)) / DAY)} days{m.reviewers?.length ? '' : ' · no reviewer'}</span></button></li>
     )),
   ];
 

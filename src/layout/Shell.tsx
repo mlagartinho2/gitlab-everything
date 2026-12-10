@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
-import { Link, Outlet, matchPath, useLocation, useNavigate } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { Link, Outlet, matchPath, useLocation, useNavigate } from 'react-router';
 import { useConnection } from '../api/connection';
 import { relPath, useTree, type Tree } from '../api/hooks';
 import { Icon } from '../components/ui';
@@ -18,12 +18,13 @@ export function useRouteScope() {
 export function Shell() {
   const tree = useTree();
   const route = useRouteScope();
-  const [railOpen, setRailOpen] = useState(false);
   const { pathname } = useLocation();
-  useEffect(() => setRailOpen(false), [pathname]);
+  // The rail (on phones) stays open only on the page where it was opened; navigating closes it.
+  const [railOpenAt, setRailOpenAt] = useState<string | null>(null);
+  const railOpen = railOpenAt === pathname;
   return (
     <>
-      <TopBar tree={tree.data} onMenu={() => setRailOpen((v) => !v)} />
+      <TopBar tree={tree.data} onMenu={() => setRailOpenAt((v) => (v === pathname ? null : pathname))} />
       <div className="shell">
         <aside className={`rail${railOpen ? ' open' : ''}`} aria-label="Groups and projects">
           <div className="rail-label">Top-level group</div>
@@ -33,7 +34,7 @@ export function Shell() {
         </aside>
         <main className="main"><div className="main-in"><Outlet /></div></main>
       </div>
-      {railOpen && <div className="scrim" onClick={() => setRailOpen(false)} />}
+      {railOpen && <div className="scrim" onClick={() => setRailOpenAt(null)} />}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { scopeBase, spaceKey, useGetAll } from '../api/hooks';
 import type { Issue, MergeRequest, Project, WikiBlob } from '../api/types';
 import { useNames } from '../components/names';

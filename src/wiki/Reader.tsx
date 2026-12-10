@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { enc, request } from '../api/client';
 import { useConnection } from '../api/connection';
 import { spaceKey, useGet, useKey, useWrite, type Tree, type WikiSpace } from '../api/hooks';
@@ -33,7 +33,8 @@ export function Reader({ tree, space }: { tree: Tree; space: WikiSpace }) {
   const md = useRef<HTMLDivElement>(null);
   const [pq, setPq] = useState('');
   const [armed, setArmed] = useState(false);
-  const [gitlabHtml, setGitlabHtml] = useState<string | null>(null);
+  // GitLab's rendering, remembered with the source it was made from so a stale one is never shown.
+  const [gitlabRender, setGitlabRender] = useState<{ source: string; html: string } | null>(null);
   const [active, setActive] = useState<string | null>(null);
   // On phones the page list starts closed; on larger screens it follows the saved preference.
   const [narrowNav, setNarrowNav] = useState(false);
@@ -42,15 +43,16 @@ export function Reader({ tree, space }: { tree: Tree; space: WikiSpace }) {
 
   const rendered = useMemo(() => (page.data ? mdRender(page.data.content, renderContext(tree, space, page.data.slug, true)) : null), [page.data, tree, space]);
   const useGitLab = c.mode === 'live' && prefs.renderer === 'gitlab';
+  const gitlabHtml = useGitLab && page.data && gitlabRender?.source === page.data.content ? gitlabRender.html : null;
   useEffect(() => {
-    setGitlabHtml(null);
     if (!useGitLab || !page.data) return;
+    const source = page.data.content;
     let off = false;
     const body: Record<string, unknown> = { text: page.data.content, gfm: true };
     if (space.type === 'project') body.project = tree.projMap.get(space.id)?.path_with_namespace;
     request<{ html: string }>('POST', '/markdown', body).then((r) => {
       if (off) return;
-      if (r.status < 300) setGitlabHtml(sanitizeGitLabHtml(r.data.html, gitlabRenderOptions(space)));
+      if (r.status < 300) setGitlabRender({ source, html: sanitizeGitLabHtml(r.data.html, gitlabRenderOptions(space)) });
       else toast('GitLab could not render this page; showing the portal rendering.', true);
     });
     return () => { off = true; };

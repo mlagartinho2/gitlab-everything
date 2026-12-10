@@ -3,8 +3,8 @@ import { EditorView } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
 import { lineNumbers } from '@codemirror/view';
 import { openSearchPanel, closeSearchPanel, searchPanelOpen } from '@codemirror/search';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { ApiError, enc, explain, groupPath, request, upload, write, getAll } from '../api/client';
 import { connection, useConnection } from '../api/connection';
 import { relPath, spaceKey, useKey, useWikiSpace, type Tree, type WikiSpace } from '../api/hooks';
@@ -74,12 +74,14 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   const [targetKey, setTargetKey] = useState(space.key);
   const target = useWikiSpace(tree, targetKey).data ?? space;
   const targetRef = useRef(target);
-  targetRef.current = target;
 
-  const base = useRef((page?.content || '').replace(/\r\n?/g, '\n'));
-  const baseTitle = useRef(page?.title ?? new URLSearchParams(search).get('title') ?? '');
-  const [title, setTitle] = useState(baseTitle.current);
-  const [doc, setDoc] = useState(base.current);
+  // What the page looked like when it was opened or last saved; "unsaved changes" compares against it.
+  const [baseline, setBaseline] = useState(() => ({
+    content: (page?.content || '').replace(/\r\n?/g, '\n'),
+    title: page?.title ?? new URLSearchParams(search).get('title') ?? '',
+  }));
+  const [title, setTitle] = useState(baseline.title);
+  const [doc, setDoc] = useState(baseline.content);
   const [cursor, setCursor] = useState({ line: 0, col: 0, sel: 0, cursors: 1 });
   const [inTable, setInTable] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
@@ -87,7 +89,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   const [saving, setSaving] = useState(false);
   const [draftAt, setDraftAt] = useState(0);
   const [theirs, setTheirs] = useState<string | null>(null);
-  const [showTemplates, setShowTemplates] = useState(isNew && !base.current);
+  const [showTemplates, setShowTemplates] = useState(isNew && !baseline.content);
   const [gitlabHtml, setGitlabHtml] = useState<{ html: string } | { error: string } | null>(null);
   const view = useRef<EditorView | null>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -99,7 +101,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
 
   const viewMode: WikiPrefs['view'] = narrow && prefs.view === 'split' ? 'write' : prefs.view;
   const dk = draftKey(targetKey, page?.slug ?? null);
-  const dirty = doc !== base.current || title !== baseTitle.current;
+  const dirty = doc !== baseline.content || title !== baseline.title;
   const ctxSlug = isNew ? pageSlug(title) : page!.slug;
   const rendered = useMemo(() => mdRender(doc, renderContext(tree, target, ctxSlug, true)), [doc, tree, target, ctxSlug]);
   const checks = useMemo(() => checkMarkdown(doc, { slugs: new Set(target.pages.map((p) => p.slug)), curSlug: ctxSlug }), [doc, target, ctxSlug]);
@@ -137,7 +139,6 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
       }
     }
   }, [toast]);
-  latest.current.upload = uploadFiles;
 
   /* ---- create CodeMirror once ---- */
   useEffect(() => {
@@ -161,7 +162,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
     const v = new EditorView({
       parent: host.current!,
       state: EditorState.create({
-        doc: base.current,
+        doc: baseline.content,
         extensions: editorExtensions({
           wrap: wikiPrefs.get().wrap,
           lineNumbers: wikiPrefs.get().lineNumbers,
@@ -202,7 +203,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
       }),
     });
     view.current = v;
-    if (!isNew || baseTitle.current) v.focus();
+    if (!isNew || baseline.title) v.focus();
     const t = timers.current;
     return () => { Object.values(t).forEach(window.clearTimeout); v.destroy(); view.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -212,25 +213,22 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   useEffect(() => { view.current?.dispatch({ effects: numbersCompartment.reconfigure(prefs.lineNumbers ? lineNumbers() : []) }); }, [prefs.lineNumbers]);
   useEffect(() => { requestAnimationFrame(() => view.current?.requestMeasure()); }, [viewMode, prefs.side]);
 
+  const setText = (text: string) => {
+    const v = view.current!;
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, selection: { anchor: 0 } });
+    setDoc(text);
+  };
+
   /* ---- drafts: offer to restore, then keep one while there are unsaved changes ---- */
+  // A draft left from an earlier visit is read once, when the editor opens.
+  const [draftOffer, setDraftOffer] = useState(() => {
+    const d = readDraft(draftKey(space.key, page?.slug ?? null));
+    return d && (d.content !== baseline.content || (d.title || '') !== baseline.title) ? d : null;
+  });
   useEffect(() => {
-    const d = readDraft(dk);
-    if (d && (d.content !== base.current || (d.title || '') !== baseTitle.current)) {
-      const when = new Date(d.at).toLocaleString('en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-      setBanner({
-        tone: 'info', text: `You have an unsaved draft of this page from ${when}, kept in this browser.`,
-        actions: [
-          { label: 'Restore draft', run: () => { setShowTemplates(false); setText(d.content); setTitle(d.title || baseTitle.current); setBanner(null); } },
-          { label: 'Discard draft', run: () => { dropDraft(dk); setBanner(null); } },
-        ],
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  useEffect(() => {
-    if (!dirty) { dropDraft(dk); setDraftAt(0); return; }
-    debounce('draft', 800, () => { if (writeDraft(dk, { title, content: doc, base: base.current, at: Date.now() })) setDraftAt(Date.now()); });
-  }, [doc, title, dk, dirty]);
+    if (!dirty) { dropDraft(dk); return; }
+    debounce('draft', 800, () => { if (writeDraft(dk, { title, content: doc, base: baseline.content, at: Date.now() })) setDraftAt(Date.now()); });
+  }, [doc, title, dk, dirty, baseline.content]);
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
     addEventListener('beforeunload', warn);
@@ -239,8 +237,9 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
 
   /* ---- GitLab renderer (live mode) ---- */
   const useGitLab = c.mode === 'live' && prefs.renderer === 'gitlab' && (viewMode === 'split' || viewMode === 'preview');
+  const gitlabShown = useGitLab ? gitlabHtml : null;
   useEffect(() => {
-    if (!useGitLab) { setGitlabHtml(null); return; }
+    if (!useGitLab) return;
     const id = window.setTimeout(async () => {
       const body: Record<string, unknown> = { text: doc, gfm: true };
       if (target.type === 'project') body.project = tree.projMap.get(target.id)?.path_with_namespace;
@@ -291,11 +290,6 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   }, [viewMode]);
 
   /* ---- actions ---- */
-  const setText = (text: string) => {
-    const v = view.current!;
-    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, selection: { anchor: 0 } });
-    setDoc(text);
-  };
   const cmd = (id: CommandId) => { const v = view.current; if (v) { COMMANDS[id](v); v.focus(); } };
   const setView = (v: WikiPrefs['view']) => wikiPrefs.set({ view: v });
   const applyTemplate = (id: string, replaceAll: boolean) => {
@@ -320,11 +314,11 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   };
   const leave = (to: string) => {
     const now = view.current ? view.current.state.doc.toString() : doc;
-    if (now === base.current && title === baseTitle.current) { navigate(to); return; }
+    if (now === baseline.content && title === baseline.title) { navigate(to); return; }
     setBanner({
       tone: 'warn', text: 'You have unsaved changes on this page.',
       actions: [
-        { label: 'Discard changes', danger: true, run: () => { dropDraft(dk); base.current = view.current!.state.doc.toString(); baseTitle.current = title; setBanner(null); navigate(to); } },
+        { label: 'Discard changes', danger: true, run: () => { dropDraft(dk); setBaseline({ content: view.current!.state.doc.toString(), title }); setBanner(null); navigate(to); } },
         { label: 'Keep editing', run: () => setBanner(null) },
       ],
     });
@@ -335,20 +329,20 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
     const content = v.state.doc.toString();
     const t = title.trim();
     if (!t) { setBanner({ tone: 'bad', text: 'Give the page a title before saving.' }); document.getElementById('wk-title')?.focus(); return; }
-    if (!isNew && content === base.current && t === baseTitle.current) { toast('No changes to save'); return; }
+    if (!isNew && content === baseline.content && t === baseline.title) { toast('No changes to save'); return; }
     setSaving(true);
     try {
       if (!isNew && !force) {
         const r = await request<WikiPage>('GET', `${target.base}/${enc(page!.slug)}`);
         const remote = r.status < 300 ? String(r.data.content || '').replace(/\r\n?/g, '\n') : null;
-        if (remote != null && remote !== base.current) {
+        if (remote != null && remote !== baseline.content) {
           setTheirs(remote);
           setBanner({
             tone: 'bad', text: 'Someone saved this page after you opened it. Saving now would replace their changes.',
             actions: [
               { label: 'Compare versions', run: () => setView('changes') },
               { label: 'Save mine anyway', danger: true, run: () => { setBanner(null); save(true); } },
-              { label: 'Load their version', run: () => { writeDraft(dk, { title, content, base: base.current, at: Date.now() }); base.current = remote; setText(remote); setTheirs(null); setBanner({ tone: 'info', text: 'Their version is loaded. Your text is kept as a draft in this browser.' }); } },
+              { label: 'Load their version', run: () => { writeDraft(dk, { title, content, base: baseline.content, at: Date.now() }); setBaseline((b) => ({ ...b, content: remote })); setDraftOffer(null); setText(remote); setTheirs(null); setBanner({ tone: 'info', text: 'Their version is loaded. Your text is kept as a draft in this browser.' }); } },
             ],
           });
           return;
@@ -358,8 +352,7 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
         ? await write<WikiPage>('POST', target.base, { title: t, content, format: 'markdown' })
         : await write<WikiPage>('PUT', `${target.base}/${enc(page!.slug)}`, { title: t, content });
       dropDraft(dk);
-      base.current = content;
-      baseTitle.current = t;
+      setBaseline({ content, title: t });
       setTheirs(null);
       toast(isNew ? `Created “${saved.title}”` : `Saved “${saved.title}”`);
       await qc.invalidateQueries({ queryKey: [key] });
@@ -370,8 +363,15 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
       setSaving(false);
     }
   };
-  latest.current.save = () => save();
-  latest.current.togglePreview = () => setView(wikiPrefs.get().view === 'preview' ? 'split' : 'preview');
+  // CodeMirror's key bindings and paste/drop handlers are created once; they call the latest versions of these.
+  useLayoutEffect(() => {
+    targetRef.current = target;
+    latest.current = {
+      save: () => save(),
+      togglePreview: () => setView(wikiPrefs.get().view === 'preview' ? 'split' : 'preview'),
+      upload: uploadFiles,
+    };
+  });
 
   const toggleTaskInSource = (line: number) => {
     const v = view.current!;
@@ -394,9 +394,14 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
   const words = countWords(doc);
   const slugLine = isNew
     ? (title.trim() ? <>Saves as <code>{pageSlug(title)}</code>{title.includes('/') ? ' · slashes create nested pages' : ''}</> : <>Give the page a title. Use slashes for nested pages, like <code>runbooks/database</code></>)
-    : title.trim() && title !== baseTitle.current ? <>Renames the page from <code>{page!.slug}</code></> : <code>{page!.slug}</code>;
+    : title.trim() && title !== baseline.title ? <>Renames the page from <code>{page!.slug}</code></> : <code>{page!.slug}</code>;
   const status = saving ? 'Saving…' : dirty ? `Unsaved changes${draftAt ? ` · draft kept ${new Date(draftAt).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}` : ''}` : isNew ? 'New page' : 'No changes';
   const errors = checks.filter((x) => x.severity === 'error').length;
+  const restoreDraft = () => {
+    if (!draftOffer) return;
+    setShowTemplates(false); setText(draftOffer.content); setTitle(draftOffer.title || baseline.title); setDraftOffer(null);
+  };
+  const discardDraft = () => { dropDraft(dk); setDraftOffer(null); };
   const spaces = isNew ? [
     ...tree.groups.map((g) => ({ key: spaceKey('group', g.id), label: `${relPath(tree, g.full_path)} (group wiki)` })),
     ...tree.projects.filter((p) => p.wiki_enabled !== false).map((p) => ({ key: spaceKey('project', p.id), label: relPath(tree, p.path_with_namespace) })),
@@ -463,10 +468,15 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
         </div>
       </div>
 
-      {banner && (
+      {banner ? (
         <div className={`wk-banner${banner.tone === 'warn' ? '' : ' ' + banner.tone}`} id="wk-banner">
           <span>{banner.text}</span>
           {banner.actions && <span className="acts">{banner.actions.map((a) => <button key={a.label} className={`btn sm${a.danger ? ' danger' : ''}`} onClick={a.run}>{a.label}</button>)}</span>}
+        </div>
+      ) : draftOffer && (
+        <div className="wk-banner info" id="wk-banner">
+          <span>You have an unsaved draft of this page from {new Date(draftOffer.at).toLocaleString('en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}, kept in this browser.</span>
+          <span className="acts"><button className="btn sm" onClick={restoreDraft}>Restore draft</button><button className="btn sm" onClick={discardDraft}>Discard draft</button></span>
         </div>
       )}
 
@@ -480,14 +490,14 @@ function EditorBody({ tree, space, page }: { tree: Tree; space: WikiSpace; page:
           <div className="wk-prev-h">
             <span>Preview</span>
             {c.mode === 'live' && <Segmented value={prefs.renderer} onChange={(v) => wikiPrefs.set({ renderer: v })} options={[['portal', 'Portal'], ['gitlab', 'GitLab']]} label="Renderer" />}
-            <span style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>{gitlabHtml && 'error' in gitlabHtml ? `GitLab render failed: ${gitlabHtml.error}` : gitlabHtml ? 'Rendered by GitLab' : ''}</span>
+            <span style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>{gitlabShown && 'error' in gitlabShown ? `GitLab render failed: ${gitlabShown.error}` : gitlabShown ? 'Rendered by GitLab' : ''}</span>
             <label className="chk" style={{ marginLeft: 'auto' }}><input type="checkbox" id="wk-sync" checked={prefs.syncScroll} onChange={(e) => wikiPrefs.set({ syncScroll: e.target.checked })} />Scroll together</label>
           </div>
           <div className="wk-prev-scroll" id="wk-prev" ref={preview}>
-            <MarkdownView id="wk-prev-md" ref={previewMd} html={gitlabHtml && 'html' in gitlabHtml ? gitlabHtml.html : rendered.html} onTask={(line) => toggleTaskInSource(line)} />
+            <MarkdownView id="wk-prev-md" ref={previewMd} html={gitlabShown && 'html' in gitlabShown ? gitlabShown.html : rendered.html} onTask={(line) => toggleTaskInSource(line)} />
           </div>
         </section>
-        {viewMode === 'changes' && <ChangesView base={base.current} current={doc} theirs={theirs} isNew={isNew} />}
+        {viewMode === 'changes' && <ChangesView base={baseline.content} current={doc} theirs={theirs} isNew={isNew} />}
         {prefs.side && <SidePanel tab={sideTab} setTab={(t) => wikiPrefs.set({ side: t })} headings={rendered.headings} checks={checks} cursorLine={cursor.line} goLine={goLine} />}
       </div>
 

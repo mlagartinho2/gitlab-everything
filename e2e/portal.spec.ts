@@ -41,3 +41,14 @@ test('scope tree, pipelines, members and API explorer', async ({ page }) => {
   await page.getByRole('button', { name: 'Send' }).click();
   await expect(page.locator('.resmeta .tag').first()).toHaveText('200');
 });
+
+test('on a phone the group tree opens from the menu and closes on navigation', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('/g/1/overview');
+  await expect(page.locator('.rail')).not.toHaveClass(/open/);
+  await page.getByRole('button', { name: 'Show group tree' }).click();
+  await expect(page.locator('.rail')).toHaveClass(/open/);
+  await page.locator('.rail .node button.nl').nth(1).click();
+  await expect(page.locator('.rail')).not.toHaveClass(/open/);
+  await expect(page.locator('.scrim')).toHaveCount(0);
+});

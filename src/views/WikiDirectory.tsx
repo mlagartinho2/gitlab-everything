@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { useConnection } from '../api/connection';
 import { useWikiSpaces } from '../api/hooks';
 import { useNames } from '../components/names';

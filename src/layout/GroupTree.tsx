@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useMemo, useState, type JSX } from 'react';
+import { useNavigate } from 'react-router';
 import { inGroup, type Tree } from '../api/hooks';
 import type { Group } from '../api/types';
 import { Icon, SearchBox } from '../components/ui';
@@ -13,22 +13,26 @@ export function GroupTree({ tree, selected }: { tree: Tree; selected: Selected |
   const [open, setOpen] = useState<Set<number>>(() => new Set([tree.root.id]));
   const [q, setQ] = useState('');
 
-  // Keep the selected item's ancestors expanded.
-  useEffect(() => {
-    if (!selected) return;
-    let g: Group | undefined = selected.type === 'project'
-      ? tree.groups.find((x) => x.id === tree.projMap.get(selected.id)?.namespace.id)
-      : tree.groups.find((x) => x.id === selected.id);
-    const next = new Set(open);
-    let changed = false;
-    while (g) {
-      if (!next.has(g.id)) { next.add(g.id); changed = true; }
-      const parent: number | null = g.parent_id;
-      g = tree.groups.find((x) => x.id === parent);
+  // Keep the selected item's ancestors expanded: when the selection (or the tree) changes,
+  // open them during render rather than in an effect, so there is no extra paint.
+  const selKey = selected ? `${selected.type}:${selected.id}` : '';
+  const [seen, setSeen] = useState<{ key: string; tree: Tree } | null>(null);
+  if (!seen || seen.key !== selKey || seen.tree !== tree) {
+    setSeen({ key: selKey, tree });
+    if (selected) {
+      let g: Group | undefined = selected.type === 'project'
+        ? tree.groups.find((x) => x.id === tree.projMap.get(selected.id)?.namespace.id)
+        : tree.groups.find((x) => x.id === selected.id);
+      const next = new Set(open);
+      let changed = false;
+      while (g) {
+        if (!next.has(g.id)) { next.add(g.id); changed = true; }
+        const parent: number | null = g.parent_id;
+        g = tree.groups.find((x) => x.id === parent);
+      }
+      if (changed) setOpen(next);
     }
-    if (changed) setOpen(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.type, selected?.id, tree]);
+  }
 
   const count = useMemo(() => {
     const m = new Map<number, number>();

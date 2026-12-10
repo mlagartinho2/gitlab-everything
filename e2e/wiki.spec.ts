@@ -126,3 +126,17 @@ test('warns before leaving with unsaved changes', async ({ page }) => {
   await page.getByRole('button', { name: 'Discard changes' }).click();
   await expect(page.locator('h1.pt')).toHaveText('Engineering handbook');
 });
+
+test('offers to restore a draft kept in the browser', async ({ page }) => {
+  await page.goto('/wiki/group-1/edit/home');
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type('\n\nDraft line kept across reloads');
+  await expect(page.locator('#wk-status')).toContainText('draft kept');
+  await page.reload();
+  await expect(page.locator('#wk-banner')).toContainText('unsaved draft');
+  await page.getByRole('button', { name: 'Restore draft' }).click();
+  await expect(page.locator('#wk-banner')).toHaveCount(0);
+  expect(await source(page)).toContain('Draft line kept across reloads');
+  await expect(page.locator('#wk-status')).toContainText('Unsaved changes');
+});

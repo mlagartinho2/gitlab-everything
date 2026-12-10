@@ -29,7 +29,7 @@ export function jobsFor(pl: Pipeline): Job[] {
   const pStage = order.indexOf(defs[pivot][0]);
   return defs.map(([stage, name], i) => {
     const si = order.indexOf(stage);
-    let status: Job['status'] = 'success';
+    let status: Job['status'];
     if (pl.status === 'success') status = name === 'deploy-production' ? (pl.ref === 'main' ? 'manual' : 'skipped') : name === 'deploy-staging' && pl.ref !== 'main' ? 'skipped' : 'success';
     else if (pl.status === 'failed') status = i === pivot ? 'failed' : si <= pStage ? 'success' : 'skipped';
     else if (pl.status === 'running') status = si < pStage ? 'success' : si === pStage ? 'running' : 'created';

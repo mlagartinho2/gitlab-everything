@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useParams } from 'react-router';
 import { useTree, useWikiSpace, type Tree, type WikiSpace } from '../api/hooks';
 import { ErrorBox } from '../components/ui';
 import { connection } from '../api/connection';

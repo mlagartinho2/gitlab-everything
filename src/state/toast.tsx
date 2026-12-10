@@ -6,7 +6,7 @@ const Ctx = createContext<ToastFn>(() => {});
 /** One short message at a time in the corner of the screen. */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
-  const timer = useRef<number>();
+  const timer = useRef<number | undefined>(undefined);
   const toast = useCallback<ToastFn>((text, bad = false) => {
     setMsg({ text, bad });
     window.clearTimeout(timer.current);

@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router';
 import { useConnection } from '../api/connection';
 import { groupScope, inGroup, projectScope, scopeProjects, useTree, type Scope, type Tree } from '../api/hooks';
 import { ErrorBox, Icon, Skeleton } from '../components/ui';

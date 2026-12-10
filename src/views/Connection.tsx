@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { explain, groupPath, request } from '../api/client';
 import { connection, useConnection, type Connection, type Mode } from '../api/connection';
 import { loadTree } from '../api/hooks';

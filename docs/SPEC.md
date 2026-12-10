@@ -58,17 +58,19 @@ flowchart LR
 
 | Concern | Choice | Why |
 | --- | --- | --- |
-| Framework | React 18 + TypeScript (strict) | Widely known; typed API models |
-| Build | Vite 5 | Fast dev server, code splitting, simple static output |
-| Routing | React Router 6 (`BrowserRouter`) | Bookmarkable URLs for every scope, view and wiki page |
+| Framework | React 19 + TypeScript (strict) | Widely known; typed API models |
+| Build | Vite 8 (`@vitejs/plugin-react` 6) | Fast dev server, code splitting, simple static output |
+| Routing | React Router 8 (`BrowserRouter`, declarative mode; import from `react-router`, not `react-router-dom`) | Bookmarkable URLs for every scope, view and wiki page |
 | Server state | TanStack Query 5 | Caching, deduplication, refetch and invalidation after writes |
 | Editor | CodeMirror 6 | Markdown language with nested code languages, search, autocompletion, linting, multiple cursors |
 | Markdown | Own renderer in `lib/markdown/render.ts` | Escape-first safety, `data-line` source mapping for scroll sync and task toggling, GitLab-specific syntax |
 | Code highlighting | highlight.js (common languages) | Small, synchronous |
-| Math | KaTeX, MathML output | Renders without extra CSS or fonts |
-| Diagrams | Mermaid 10, loaded on demand | Matches GitLab's diagram syntax |
+| Math | KaTeX 0.19 (ships its own types), MathML output | Renders without extra CSS or fonts |
+| Diagrams | Mermaid 12, loaded on demand | Matches GitLab's diagram syntax |
 | Sanitising GitLab HTML | DOMPurify | For the optional "rendered by GitLab" mode |
-| Tests | Vitest (unit), Playwright (end to end) | |
+| Tests | Vitest 5 with jsdom (unit), Playwright (end to end) | |
+| Type-checking | TypeScript 7 (`typescript-7` alias) for `npm run typecheck` and the build; TypeScript 6 for ESLint | TypeScript 7 is the fast native compiler, but typescript-eslint supports only TypeScript below 6.1 so far |
+| Linting | ESLint 10 flat config (`defineConfig`), typescript-eslint, eslint-plugin-react-hooks 7 (React Compiler rules) | |
 
 The wiki workspace is a separate lazy-loaded chunk, so the portal itself stays around 300 KB of JavaScript.
 
@@ -406,7 +408,7 @@ Token scopes: `read_api` for everything read-only; `api` for writes.
 | Layer | Location | Covers |
 | --- | --- | --- |
 | Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references), tables, checks, diff, link resolution, demo router (tree, wiki CRUD, issue close, MR approve) |
-| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer, members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard |
+| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer, members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree |
 
 Run `npm test` and `npm run e2e` before every merge. New features need a unit test for any logic in `lib/` and an end-to-end step for the user-visible flow.
 
@@ -415,7 +417,7 @@ Note for end-to-end tests: CodeMirror ignores Enter for a moment after the sugge
 ## 14. Build and deployment
 
 - `npm run build` writes a static site to `dist/`. Hosts must serve `index.html` for unknown paths.
-- `Dockerfile` builds with Node 20 and serves with nginx on port 8080; `nginx.conf` has long-lived caching for hashed assets, SPA fallback, and a commented `/gitlab/` proxy.
+- `Dockerfile` builds with Node 26 (LTS) and serves with nginx 1.30 on port 8080; `nginx.conf` has long-lived caching for hashed assets, SPA fallback, and a commented `/gitlab/` proxy.
 - Environment variables: `VITE_GITLAB_URL`, `VITE_GITLAB_ROOT_GROUP` (build time); `GITLAB_PROXY_TARGET` (dev server only).
 
 ## 15. How to extend
@@ -471,10 +473,17 @@ Add `[method, path, description, 1?]` to `CATALOG` in `views/ApiExplorer.tsx`. U
 8. **Performance:** GraphQL for multi-project data where it reduces fan-out; virtualised tables for very large groups.
 9. **Notifications:** poll pipelines for the current scope and notify on new failures.
 
+**Designs in progress** (with open questions) are in `docs/design/`: reports (`reports.md`), large wikis (`wiki-performance.md`) and the wiki assistant (`wiki-assistant.md`).
+
 ## 17. Conventions
 
 - TypeScript strict; no `any` in `lib/` except at JSON boundaries.
 - Components are function components; data access via hooks in `api/hooks.ts`.
+- Code must pass the React Compiler lint rules (`eslint-plugin-react-hooks` 7):
+  - Do not read or write `ref.current` during render. Keep "latest value" refs up to date in a `useLayoutEffect`, as `EditorBody` does for CodeMirror's callbacks.
+  - Do not call `setState` synchronously in an effect body. Derive the value during render (`Reader` keeps GitLab's HTML together with the source it was made from), adjust state while rendering when an input changes (`GroupTree`), or read it once in a `useState` initialiser (the editor's draft offer).
+  - Keep render pure: no `Date.now()` or `Math.random()` in render; use a timestamp from the data, such as TanStack Query's `dataUpdatedAt`.
+- Node 22.22 or newer (the `engines` field). `overrides.minimatch` in `package.json` pins a patched minimatch under ESLint's dependencies; remove it once `npm audit` is clean without it.
 - Pure helpers go to `lib/` with unit tests.
 - Styling lives in `styles/app.css` using tokens; prefer existing classes (`panel`, `tbl`, `tag`, `btn`, `tb`, `seg`) over new ones.
 - User-facing text: sentence case, active voice, no jargon where a plain word exists.

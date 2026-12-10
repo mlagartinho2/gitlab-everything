@@ -8,7 +8,7 @@ The full specification, written for implementing future enhancements, is in [doc
 
 ## Quick start
 
-Requirements: Node.js 20 or newer.
+Requirements: Node.js 22.22 or newer (Node 26 LTS recommended).
 
 ```bash
 npm install
@@ -22,10 +22,13 @@ Then open **Connection** (top-right chip) to point the portal at your GitLab.
 | `npm run dev` | Development server with hot reload |
 | `npm run build` | Type-check and build the static site into `dist/` |
 | `npm run preview` | Serve the built site on http://localhost:4173 |
-| `npm run typecheck` | TypeScript only |
+| `npm run typecheck` | Type-check with TypeScript 7 (the native compiler) |
+| `npm run typecheck:ts6` | Type-check with TypeScript 6, the version ESLint uses |
 | `npm run lint` | ESLint |
 | `npm test` | Unit tests (Vitest) |
 | `npm run e2e` | End-to-end tests (Playwright) against the demo data |
+
+Two TypeScript versions are installed on purpose: TypeScript 7 (as the package alias `typescript-7`) does the type-checking because it is much faster, and TypeScript 6 stays as `typescript` because typescript-eslint does not support TypeScript 7 yet. When typescript-eslint adds support, remove `typescript-7`, set `typescript` to 7 and change the `typecheck` script back to `tsc --noEmit`.
 
 First time running the end-to-end tests: `npx playwright install chromium`, or use an installed Chrome with `CHROME_PATH=/path/to/chrome npm run e2e`.
 

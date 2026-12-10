@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { latestDefault, scopeProjects, useMergeRequests, usePipelines } from '../api/hooks';
 import { useNames } from '../components/names';
 import { Empty, ErrorBox, SearchBox, Skeleton, StatusPill, Tag } from '../components/ui';
