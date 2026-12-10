@@ -21,7 +21,7 @@ First check: browser Network tab, confirm the time is spent in `GET …/wikis`.
 ### 1. Portal fixes (no infrastructure)
 
 - Done: render the requested page as soon as `GET …/wikis/:slug` returns; fill the page tree when the list arrives. Editor suggestions and link checks work without the list; wiki writes patch the cached list instead of waiting for a reload.
-- Persist each wiki's page list in IndexedDB; show it instantly and revalidate in the background. A page that no longer exists shows a clean 404.
+- Done: persist each wiki's page list in IndexedDB (titles and slugs only, per user, cleared when the connection changes); show it instantly and revalidate in the background. A page that no longer exists shows a clean 404.
 - Directory: fetch a wiki's list only when it is opened or scrolled into view.
 - Virtualise the page tree for thousands of entries.
 

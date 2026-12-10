@@ -26,7 +26,7 @@ export function WikiWorkspace() {
     // The page list can take very long on large wikis, so the start page never waits for it:
     // without the list, go to "home" (GitLab's default); the reader offers another page if that is missing.
     const home = space.pages ? (space.pages.find((p) => p.slug === 'home') || space.pages[0])?.slug : 'home';
-    const list = { error: wiki.listError, retry: () => { wiki.retryList(); } };
+    const list = { error: wiki.listError, retry: () => { wiki.retryList(); }, storedAt: wiki.storedAt };
     body = (
       <Routes>
         <Route index element={home ? <Navigate to={`page/${home}`} replace /> : <Reader tree={tree.data} space={space} list={list} />} />

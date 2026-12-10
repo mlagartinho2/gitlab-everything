@@ -142,8 +142,8 @@ test('offers to restore a draft kept in the browser', async ({ page }) => {
 });
 
 /** Makes the demo page list slow (like a large wiki on a real GitLab) and adds generated pages. */
-async function slowWikiList(page: Page, listDelayMs = 8000, extraPages = 2000) {
-  await page.addInitScript((s) => localStorage.setItem('gle-demo-wiki', JSON.stringify(s)), { listDelayMs, extraPages });
+async function slowWikiList(page: Page, listDelayMs = 8000, extraPages = 2000, persistLists = false) {
+  await page.addInitScript((s) => localStorage.setItem('gle-demo-wiki', JSON.stringify(s)), { listDelayMs, extraPages, persistLists });
 }
 
 test('opens a page before the page list arrives', async ({ page }) => {
@@ -184,4 +184,18 @@ test('the editor opens and suggests pages once the list arrives', async ({ page 
   await page.waitForTimeout(5500);
   await page.keyboard.type('Rel');
   await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('Release process');
+});
+
+test('shows the page list from the last visit at once, then updates it', async ({ page }) => {
+  await slowWikiList(page, 4000, 300, true);
+  await page.goto('/wiki/group-1/page/home');
+  await expect(page.locator('#wk-tree-loading')).toBeVisible();
+  await expect(page.locator('#wk-tree .pl', { hasText: 'Release process' })).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(300); // the list is written to IndexedDB after it arrives
+
+  await page.reload();
+  await expect(page.locator('#wk-tree .pl', { hasText: 'Release process' })).toBeVisible({ timeout: 2000 });
+  await expect(page.locator('#wk-tree-stored')).toContainText('Page list from');
+  await expect(page.locator('#wk-tree-loading')).toHaveCount(0);
+  await expect(page.locator('#wk-tree-stored')).toHaveCount(0, { timeout: 10_000 });
 });

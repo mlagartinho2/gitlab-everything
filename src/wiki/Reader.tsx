@@ -6,7 +6,7 @@ import { spaceKey, useGet, useWrite, type Tree, type WikiSpace } from '../api/ho
 import type { WikiPage } from '../api/types';
 import { Icon, Segmented, Skeleton } from '../components/ui';
 import { useNames } from '../components/names';
-import { countWords, readingMinutes } from '../lib/format';
+import { ago, countWords, readingMinutes } from '../lib/format';
 import { findAnchor, mdRender } from '../lib/markdown/render';
 import { sanitizeGitLabHtml } from '../lib/markdown/sanitize';
 import { buildPageTree, sortedChildren, type PageNode } from '../lib/wiki/tree';
@@ -16,7 +16,12 @@ import { useWikiPrefs, wikiPrefs } from './prefs';
 import { gitlabRenderOptions, pageUrl, portalPath, renderContext } from './WikiWorkspace';
 
 /** State of the page list, which loads separately and can take long (see `useWikiSpace`). */
-export interface PageListState { error: unknown; retry: () => void }
+export interface PageListState {
+  error: unknown;
+  retry: () => void;
+  /** Set while the list shown is the one stored from an earlier visit: when it was saved (ms). */
+  storedAt?: number;
+}
 
 export function Reader({ tree, space, list }: { tree: Tree; space: WikiSpace; list: PageListState }) {
   const slug = useParams()['*'] || '';
@@ -242,5 +247,10 @@ function PageTree({ space, list, current, q, onOpen }: { space: WikiSpace; list:
     );
   }
   const items = render(root, 0).filter(Boolean);
-  return <div className="ptree" id="wk-tree">{items.length ? items : <p className="faint" style={{ margin: 6 }}>{space.pages.length ? 'No pages match.' : 'No pages yet.'}</p>}</div>;
+  return (
+    <div className="ptree" id="wk-tree">
+      {list.storedAt != null && <p className="faint" id="wk-tree-stored" style={{ margin: 6, fontSize: 12 }}>Page list from {ago(new Date(list.storedAt).toISOString())}, updating…</p>}
+      {items.length ? items : <p className="faint" style={{ margin: 6 }}>{space.pages.length ? 'No pages match.' : 'No pages yet.'}</p>}
+    </div>
+  );
 }
