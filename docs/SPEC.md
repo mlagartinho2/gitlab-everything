@@ -46,13 +46,13 @@ flowchart LR
   subgraph Browser
     UI[React views] --> Q[TanStack Query cache]
     Q --> C[api/client.ts]
-    C -->|demo| M[api/mock: demo router]
-    C -->|live| F[fetch with PRIVATE-TOKEN]
+    C -->|demo| M[api/mock: demo router and GraphQL]
+    C -->|live| F[fetch with the token]
     W[Wiki workspace] --> Q
     W --> CM[CodeMirror 6 editor]
     W --> R[lib/markdown renderer]
   end
-  F --> G[(GitLab /api/v4)]
+  F --> G[(GitLab /api/v4 and /api/graphql)]
   F -.optional same-origin proxy.-> P[/gitlab → GitLab/] --> G
 ```
 
@@ -87,6 +87,8 @@ src/
     pageListCache.ts      Wiki page lists kept in IndexedDB between visits
     mock/data.ts          Deterministic demo company
     mock/router.ts        Answers /api/v4 paths from the demo data
+    graphql.ts            GraphQL queries and their mapping to the REST shapes
+    mock/graphql.ts       Answers those GraphQL queries from the demo data
   components/
     ui.tsx                Icon, StatusPill, Avatar, Labels, Tag, Segmented, SearchBox, Empty, ErrorBox, Tile, Loaded
     Drawers.tsx           Merge request, issue and pipeline detail drawers
@@ -158,6 +160,7 @@ To try large, slow wikis in demo mode, set `localStorage['gle-demo-wiki']` to JS
 | `getAll(path, maxPages = 4)` | Adds `per_page=100&page=n` and follows `x-next-page` up to `maxPages` |
 | `write(method, path, body)` | POST, PUT or DELETE, throws `ApiError` on failure |
 | `upload(path, file)` | Multipart POST (wiki attachments) |
+| `graphql(query, variables)` | `POST /api/graphql` with `Authorization: Bearer <token>` (demo: `mock/graphql.ts`). Throws `ApiError` on HTTP or GraphQL errors. Logged as `POST /graphql <operation>`. |
 | `explain(status, data)` | Turns 401/403/404 into instructions the user can act on |
 
 `api/hooks.ts` wraps these in TanStack Query:
@@ -167,13 +170,15 @@ To try large, slow wikis in demo mode, set `localStorage['gle-demo-wiki']` to JS
 - **Writes go through `useWrite()`** (or `refreshAfterWrite()` for writes made with `write()` directly), which invalidates every query of the current connection afterwards and waits for them. This is deliberately simple: correctness over minimal refetching. The one exception is wiki page lists (`GET …/wikis`, which can take ~50 s on large wikis): a wiki write patches the cached list right away (page added, removed or renamed) and the lists reload in the background without being waited for.
 - The refresh button in the top bar invalidates everything.
 
+**GraphQL where it saves requests.** Data that REST can only fetch one project or group at a time comes from one GraphQL query instead (`api/graphql.ts`), mapped to the same REST shapes so views don't change. If a GraphQL query fails (blocked, older GitLab, timeout), the hook falls back to the REST requests and uses REST for that connection until the page reloads. So far: pipelines.
+
 Fan-out limits (protect large instances):
 
 | Data | Limit |
 | --- | --- |
 | Projects in the tree | 10 pages × 100 |
 | Subgroups | 5 pages × 100 |
-| Pipelines | last 14 days, 30 most recently active projects in scope, 1 page each |
+| Pipelines | last 14 days, 30 most recently active projects in scope, up to 100 each: one GraphQL query (REST fallback: one request per project) |
 | Events | 15 most recently active projects, 20 each |
 | Wiki page lists (directory) | Only wikis scrolled into view (first 8 at once), at most 4 requests at a time; *Load and search all wikis* loads the rest |
 | Members: direct grants | 25 subgroups |
@@ -375,7 +380,7 @@ Suggestions never open inside code.
 | Group tree | `GET /groups/:id`, `GET /groups/:id/descendant_groups?all_available=true`, `GET /groups/:id/projects?include_subgroups=true&archived=false` |
 | Merge requests | `GET /groups/:id/merge_requests?scope=all&state=…`, `GET /projects/:id/merge_requests`, `GET /projects/:id/merge_requests/:iid`, `POST /projects/:id/merge_requests/:iid/approve` |
 | Issues | `GET /groups/:id/issues?scope=all&state=…`, `GET /projects/:id/issues/:iid`, `POST /projects/:id/issues`, `PUT /projects/:id/issues/:iid` (`state_event=close`) |
-| Pipelines | `GET /projects/:id/pipelines?updated_after=…`, `GET /projects/:id/pipelines/:id/jobs`, `POST /projects/:id/pipelines/:id/retry` |
+| Pipelines | GraphQL `PortalPipelines`: `projects(ids:) { pipelines(updatedAfter:) }`; fallback `GET /projects/:id/pipelines?updated_after=…`; `GET /projects/:id/pipelines/:id/jobs`, `POST /projects/:id/pipelines/:id/retry` |
 | Repository | `GET /projects/:id/repository/branches`, `GET /projects/:id/repository/commits` |
 | Members | `GET /groups/:id/members/all`, `GET /groups/:id/members`, `GET /projects/:id/members/all` |
 | Activity | `GET /projects/:id/events` |
@@ -418,8 +423,8 @@ Token scopes: `read_api` for everything read-only; `api` for writes.
 
 | Layer | Location | Covers |
 | --- | --- | --- |
-| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), tables, checks, diff, link resolution, page list updates after writes, least-recently-used limit, request limiter, page list rows (`flattenVisible`), demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings) |
-| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer, members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in; a reload shows the stored list at once and then updates it; the wiki directory loads lists as wikis scroll into view; a large page list draws only the rows in view |
+| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), tables, checks, diff, link resolution, page list updates after writes, least-recently-used limit, request limiter, page list rows (`flattenVisible`), demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings), GraphQL mapping and demo GraphQL (same pipelines as REST) |
+| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer (loaded with one GraphQL query), members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in; a reload shows the stored list at once and then updates it; the wiki directory loads lists as wikis scroll into view; a large page list draws only the rows in view |
 
 Run `npm test` and `npm run e2e` before every merge. New features need a unit test for any logic in `lib/` and an end-to-end step for the user-visible flow.
 
@@ -481,7 +486,7 @@ Add `[method, path, description, 1?]` to `CATALOG` in `views/ApiExplorer.tsx`. U
 5. **Saved filters and URL state:** encode list filters in the query string so views can be shared.
 6. **Labels and milestones views** across the group tree.
 7. **Wiki:** page move/rename UI, clear-drafts control, outline drag-to-reorder of sections, link picker for uploads.
-8. **Performance:** GraphQL for multi-project data where it reduces fan-out; virtualised tables for very large groups.
+8. **Performance:** more GraphQL where it reduces fan-out (members across subgroups next; pipelines done); virtualised tables for very large groups.
 9. **Notifications:** poll pipelines for the current scope and notify on new failures.
 
 **Designs in progress** (with open questions) are in `docs/design/`: reports (`reports.md`), large wikis (`wiki-performance.md`) and the wiki assistant (`wiki-assistant.md`).
