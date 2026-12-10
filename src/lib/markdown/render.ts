@@ -19,7 +19,8 @@ import { EMOJI, highlight, renderMath } from './extras';
 
 export interface RenderContext {
   /** Slugs of the pages in this wiki, to mark links to missing pages. */
-  slugs?: Set<string>;
+  /** Page slugs of the wiki; null while the list is loading (links are then never marked missing). */
+  slugs?: Set<string> | null;
   curSlug?: string;
   /** Project of the wiki, for bare #12 and !3 references. */
   projectId?: number | null;
@@ -89,8 +90,9 @@ export function mdRender(src: string, ctx: RenderContext = {}): Rendered {
     if (href.startsWith('#')) return `<a href="#" data-anchor="${esc(href.slice(1))}"${t}>${inner}</a>`;
     if (isUpload(href)) return `<a href="${esc(ctx.upload ? ctx.upload(href) : href)}" target="_blank" rel="noopener noreferrer"${t}>${inner}</a>`;
     if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return `<span${t}>${inner}</span>`;
-    const r = resolveWiki({ slugs: ctx.slugs || new Set(), curSlug: ctx.curSlug }, href);
-    return `<a href="#" class="wl${r.exists ? '' : ' broken'}" data-wiki="${esc(r.slug)}" data-hash="${esc(r.anchor)}" title="${r.exists ? esc(r.slug) : 'This page does not exist yet: ' + esc(r.slug)}">${inner}</a>`;
+    const r = resolveWiki({ slugs: ctx.slugs === null ? null : ctx.slugs || new Set(), curSlug: ctx.curSlug }, href);
+    const missing = r.exists === false;
+    return `<a href="#" class="wl${missing ? ' broken' : ''}" data-wiki="${esc(r.slug)}" data-hash="${esc(r.anchor)}" title="${missing ? 'This page does not exist yet: ' + esc(r.slug) : esc(r.slug)}">${inner}</a>`;
   }
   function image(alt: string, src: string, title?: string): string {
     let url = src;

@@ -6,7 +6,32 @@ import type { Group, Issue, Job, Pipeline, Project, WikiPage } from '../types';
 import { DEMO_LABELS, DEMO_MILESTONES, buildDemo, type DemoDb, type DemoMembership } from './data';
 
 let DB: DemoDb | null = null;
-export const demoDb = () => (DB ??= buildDemo());
+export const demoDb = () => (DB ??= withDemoWikiSettings(buildDemo()));
+
+/**
+ * Optional demo settings for trying large, slow wikis, read from localStorage key `gle-demo-wiki`,
+ * for example `{"listDelayMs":3000,"extraPages":5000}`. `listDelayMs` delays only the page list
+ * (`GET …/wikis`), which on a real GitLab can take up to ~50 s; `extraPages` adds nested pages to
+ * the Engineering handbook group wiki. Used by the end-to-end tests.
+ */
+export const DEMO_WIKI_KEY = 'gle-demo-wiki';
+export function demoWikiSettings(): { listDelayMs: number; extraPages: number } {
+  let s: { listDelayMs?: unknown; extraPages?: unknown } = {};
+  try { s = JSON.parse(globalThis.localStorage?.getItem(DEMO_WIKI_KEY) || '{}') || {}; } catch { /* no settings */ }
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+  return { listDelayMs: n(s.listDelayMs), extraPages: Math.min(n(s.extraPages), 20_000) };
+}
+function withDemoWikiSettings(db: DemoDb): DemoDb {
+  const { extraPages } = demoWikiSettings();
+  for (let i = 0; i < extraPages; i++) {
+    const area = `area-${Math.floor(i / 100) + 1}`, topic = `topic-${(i % 100) + 1}`;
+    const slug = `library/${area}/${topic}`;
+    db.wikis['g:1'].push({ format: 'markdown', encoding: 'UTF-8', slug, title: `${area} ${topic}`.replace(/-/g, ' '), content: `# ${area} ${topic}\n\nGenerated demo page ${i + 1} of ${extraPages}.\n` });
+  }
+  return db;
+}
+/** The page list of a wiki: `GET /groups/:id/wikis` or `/projects/:id/wikis`, without a page slug. */
+const isWikiList = (method: string, path: string) => method === 'GET' && /^\/(groups|projects)\/[^/?]+\/wikis(\?|$)/.test(path);
 /** Throws the demo data away; used by tests. */
 export const resetDemo = () => { DB = null; };
 
@@ -17,7 +42,7 @@ export function mockRequest(method: string, path: string, body?: unknown): Promi
     const r = route(method, path, body as Record<string, any> | undefined);
     const data = r.data === '' ? '' : JSON.parse(JSON.stringify(r.data));
     res({ ...r, data, next: null, total: Array.isArray(r.data) ? String(r.data.length) : null });
-  }, import.meta.env.MODE === 'test' ? 0 : 80 + Math.random() * 160));
+  }, (import.meta.env.MODE === 'test' ? 0 : 80 + Math.random() * 160) + (isWikiList(method, path) ? demoWikiSettings().listDelayMs : 0)));
 }
 
 export function jobsFor(pl: Pipeline): Job[] {

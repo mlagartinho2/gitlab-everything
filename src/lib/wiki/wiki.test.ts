@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkMarkdown } from './checks';
 import { lineDiff } from './diff';
 import { resolveWiki } from './paths';
+import { applyPageChange } from './tree';
 import { applyTableOp, stepCell, tableAt, tableText, tsvToTable } from './tables';
 
 const doc = (s: string) => { const l = s.split('\n'); return { get: (n: number) => l[n], last: l.length - 1 }; };
@@ -37,6 +38,9 @@ describe('checks', () => {
     const out = checkMarkdown('# A\n### C\n[x](nope)\n![](a.png)\n```\ncode', { slugs: new Set(['home']) });
     expect(out.map((c) => c.severity + ':' + c.line)).toEqual(['warning:1', 'warning:2', 'warning:3', 'error:4']);
   });
+  it('does not report missing pages while the page list is loading', () => {
+    expect(checkMarkdown('[x](nope)', { slugs: null })).toEqual([]);
+  });
 });
 
 describe('diff', () => {
@@ -51,5 +55,22 @@ describe('resolveWiki', () => {
     const ctx = { slugs: new Set(['runbooks/db', 'runbooks/cache', 'home']), curSlug: 'runbooks/db' };
     expect(resolveWiki(ctx, 'cache')).toMatchObject({ slug: 'runbooks/cache', exists: true });
     expect(resolveWiki(ctx, '/home#setup')).toMatchObject({ slug: 'home', anchor: 'setup', exists: true });
+  });
+  it('takes links as written while the page list is loading', () => {
+    expect(resolveWiki({ slugs: null, curSlug: 'runbooks/db' }, './cache.md#top')).toEqual({ slug: 'cache', anchor: 'top', exists: null });
+  });
+});
+
+describe('applyPageChange', () => {
+  const pages = [{ slug: 'home', title: 'Home', format: 'markdown' }, { slug: 'old', title: 'Old', format: 'markdown' }];
+  it('removes a deleted page', () => {
+    expect(applyPageChange(pages, { removed: 'old' }).map((p) => p.slug)).toEqual(['home']);
+  });
+  it('replaces a renamed page and keeps only page metadata', () => {
+    const added = { slug: 'new', title: 'New', format: 'markdown', content: 'body' };
+    expect(applyPageChange(pages, { removed: 'old', added })).toEqual([pages[0], { slug: 'new', title: 'New', format: 'markdown' }]);
+  });
+  it('does not duplicate a page saved under the same slug', () => {
+    expect(applyPageChange(pages, { removed: 'home', added: { slug: 'home', title: 'Home 2', format: 'markdown' } })).toHaveLength(2);
   });
 });

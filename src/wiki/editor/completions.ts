@@ -8,7 +8,8 @@ import { pageSlug } from '../../lib/wiki/paths';
 import { COMMANDS, type CommandId } from './commands';
 
 export interface CompletionData {
-  pages: () => WikiPageMeta[];
+  /** The wiki's pages, or null while the page list is still loading. */
+  pages: () => WikiPageMeta[] | null;
   issues: () => Promise<Issue[]>;
   mergeRequests: () => Promise<MergeRequest[]>;
   members: () => Promise<Member[]>;
@@ -68,11 +69,14 @@ export function wikiCompletions(data: CompletionData): CompletionSource {
       const from = ctx.pos - q.length;
       // closeBrackets may have added "]]" after the cursor; swallow it.
       const close = (view: EditorView, t: number) => { const after = view.state.sliceDoc(t, t + 2); return t + (after === ']]' ? 2 : after.startsWith(']') ? 1 : 0); };
-      const options: Completion[] = data.pages().map((p) => ({
+      const pages = data.pages();
+      const options: Completion[] = (pages ?? []).map((p) => ({
         label: p.title, detail: p.slug, type: 'text',
         apply: (view, _c, f, t) => replace(view, f - 2, close(view, t), `[${p.title}](${p.slug})`),
       }));
-      if (q.trim() && !data.pages().some((p) => p.title.toLowerCase() === q.trim().toLowerCase())) {
+      // Large wikis take a while to list their pages; say so instead of showing nothing, and keep typing possible.
+      if (!pages) options.push({ label: 'Loading pages…', detail: 'keep typing to link a new page', type: 'text', boost: -100, apply: () => {} });
+      if (q.trim() && !(pages ?? []).some((p) => p.title.toLowerCase() === q.trim().toLowerCase())) {
         options.push({ label: `New page: ${q.trim()}`, detail: pageSlug(q), boost: -99, apply: (view, _c, f, t) => replace(view, f - 2, close(view, t), `[${q.trim()}](${pageSlug(q)})`) });
       }
       return { from, options, filter: true };

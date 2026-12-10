@@ -5,7 +5,8 @@ import { headingId, isExternal, isUpload, resolveWiki, stripMd } from './paths';
 export type Severity = 'error' | 'warning' | 'info';
 export interface Check { severity: Severity; line: number; message: string }
 
-export function checkMarkdown(src: string, ctx: { slugs: Set<string>; curSlug?: string }): Check[] {
+/** `slugs` is null while the page list is loading; missing-page warnings are then skipped. */
+export function checkMarkdown(src: string, ctx: { slugs: Set<string> | null; curSlug?: string }): Check[] {
   const L = src.split('\n');
   const out: Check[] = [];
   const seen = new Map<string, number>();
@@ -33,7 +34,7 @@ export function checkMarkdown(src: string, ctx: { slugs: Set<string>; curSlug?: 
       else if (!bang && !txt.trim()) out.push({ severity: 'warning', line: i, message: 'Link has no text' });
       else if (!bang && !isExternal(href) && !href.startsWith('#') && !isUpload(href) && !/^[a-z][a-z0-9+.-]*:/i.test(href)) {
         const r = resolveWiki(ctx, href);
-        if (!r.exists) out.push({ severity: 'warning', line: i, message: `“${r.slug}” is not a page in this wiki yet` });
+        if (r.exists === false) out.push({ severity: 'warning', line: i, message: `“${r.slug}” is not a page in this wiki yet` });
       }
       if (/^javascript:/i.test(href)) out.push({ severity: 'error', line: i, message: 'GitLab removes javascript: links' });
     }

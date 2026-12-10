@@ -1,9 +1,8 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { enc, request } from '../api/client';
 import { useConnection } from '../api/connection';
-import { spaceKey, useGet, useKey, useWrite, type Tree, type WikiSpace } from '../api/hooks';
+import { spaceKey, useGet, useWrite, type Tree, type WikiSpace } from '../api/hooks';
 import type { WikiPage } from '../api/types';
 import { Icon, Segmented, Skeleton } from '../components/ui';
 import { useNames } from '../components/names';
@@ -16,7 +15,10 @@ import { MarkdownView } from './MarkdownView';
 import { useWikiPrefs, wikiPrefs } from './prefs';
 import { gitlabRenderOptions, pageUrl, portalPath, renderContext } from './WikiWorkspace';
 
-export function Reader({ tree, space }: { tree: Tree; space: WikiSpace }) {
+/** State of the page list, which loads separately and can take long (see `useWikiSpace`). */
+export interface PageListState { error: unknown; retry: () => void }
+
+export function Reader({ tree, space, list }: { tree: Tree; space: WikiSpace; list: PageListState }) {
   const slug = useParams()['*'] || '';
   const { hash } = useLocation();
   const navigate = useNavigate();
@@ -27,8 +29,6 @@ export function Reader({ tree, space }: { tree: Tree; space: WikiSpace }) {
   const writeApi = useWrite();
   const toast = useToast();
   const copy = useCopy();
-  const qc = useQueryClient();
-  const key = useKey();
   const scroller = useRef<HTMLDivElement>(null);
   const md = useRef<HTMLDivElement>(null);
   const [pq, setPq] = useState('');
@@ -58,13 +58,15 @@ export function Reader({ tree, space }: { tree: Tree; space: WikiSpace }) {
     return () => { off = true; };
   }, [useGitLab, page.data, space, tree, toast]);
 
-  // Jump to #anchor from the URL, otherwise start at the top.
+  // Jump to #anchor from the URL, otherwise start at the top. Runs per page, not per rendering:
+  // the page renders again when the page list arrives, and that must not move the reader.
+  const ready = !!rendered;
   useEffect(() => {
-    if (!rendered || !scroller.current) return;
+    if (!ready || !scroller.current) return;
     const a = decodeURIComponent(hash.slice(1));
     const t = a && md.current ? findAnchor(md.current, a) : null;
     if (t) t.scrollIntoView({ block: 'start' }); else scroller.current.scrollTop = 0;
-  }, [rendered, hash]);
+  }, [ready, page.data, hash]);
 
   // "On this page": highlight the section being read.
   useEffect(() => {
@@ -116,16 +118,16 @@ export function Reader({ tree, space }: { tree: Tree; space: WikiSpace }) {
     if (!armed) { setArmed(true); setTimeout(() => setArmed(false), 5000); return; }
     const title = page.data?.title || slug;
     try {
-      await writeApi('DELETE', `${space.base}/${enc(slug)}`);
+      await writeApi('DELETE', `${space.base}/${enc(slug)}`, undefined, { space: space.key, removed: slug });
       toast(`Deleted “${title}”`);
-      await qc.invalidateQueries({ queryKey: [key, 'wiki', space.key] });
       navigate(`/wiki/${space.key}`, { replace: true });
     } catch (e) {
       toast((e as Error).message, true);
     }
   };
   const goWiki = (s: string, anchor: string) => {
-    if (space.pages.some((p) => p.slug === s)) navigate(pageUrl(space, s) + (anchor ? '#' + anchor : ''));
+    // Without the page list, open the link and let the page itself say if it does not exist.
+    if (!space.pages || space.pages.some((p) => p.slug === s)) navigate(pageUrl(space, s) + (anchor ? '#' + anchor : ''));
     else navigate(`/wiki/${space.key}/new?title=${encodeURIComponent(s.replace(/-/g, ' '))}`);
   };
   const setNav = (v: boolean) => (narrow ? setNarrowNav(v) : wikiPrefs.set({ navOpen: v }));
@@ -134,6 +136,8 @@ export function Reader({ tree, space }: { tree: Tree; space: WikiSpace }) {
     ...tree.groups.map((g) => ({ key: spaceKey('group', g.id), label: `${rel(g.full_path)} (group wiki)` })),
     ...tree.projects.filter((p) => p.wiki_enabled !== false).map((p) => ({ key: spaceKey('project', p.id), label: rel(p.path_with_namespace) })),
   ], [tree, rel]);
+  // A wiki opened without its page list goes to "home"; when that page is missing, offer the wiki's first page.
+  const startPage = slug === 'home' && space.pages && !space.pages.some((p) => p.slug === 'home') ? space.pages[0] : undefined;
   const parts = slug.split('/');
   const words = page.data ? countWords(page.data.content) : 0;
   const hs = rendered?.headings.filter((h) => h.level <= 3) || [];
@@ -164,7 +168,7 @@ export function Reader({ tree, space }: { tree: Tree; space: WikiSpace }) {
       <div className={`wk-read${navOpen ? '' : ' nonav'}`} id="wk-read">
         <aside className="wk-nav" aria-label="Pages">
           <label className="search"><Icon name="search" /><input id="wk-pq" value={pq} onChange={(e) => setPq(e.target.value)} placeholder="Filter pages" autoComplete="off" /></label>
-          <PageTree space={space} current={slug} q={pq} onOpen={(s) => { if (window.innerWidth <= 860) setNav(false); navigate(pageUrl(space, s)); }} />
+          <PageTree space={space} list={list} current={slug} q={pq} onOpen={(s) => { if (window.innerWidth <= 860) setNav(false); navigate(pageUrl(space, s)); }} />
         </aside>
         <main className="wk-article" id="wk-scroll" ref={scroller}>
           <article className={`wk-doc${prefs.wide ? ' wide' : ''}`} id="wk-doc">
@@ -178,6 +182,7 @@ export function Reader({ tree, space }: { tree: Tree; space: WikiSpace }) {
             ) : page.error ? (
               <div className="wk-empty">
                 <h2>This page could not open</h2><p>{(page.error as Error).message}</p>
+                {(page.error as { status?: number }).status === 404 && startPage && <button className="btn" id="wk-start" onClick={() => navigate(pageUrl(space, startPage.slug), { replace: true })}><Icon name="book" />Open “{startPage.title}”</button>}
                 {(page.error as { status?: number }).status === 404 && <button className="btn primary" onClick={() => navigate(`/wiki/${space.key}/new?title=${encodeURIComponent(slug.replace(/-/g, ' '))}`)}><Icon name="plus" />Create “{slug}”</button>}
               </div>
             ) : !page.data || !rendered ? <Skeleton /> : (
@@ -205,9 +210,9 @@ export function Reader({ tree, space }: { tree: Tree; space: WikiSpace }) {
   );
 }
 
-function PageTree({ space, current, q, onOpen }: { space: WikiSpace; current: string; q: string; onOpen: (slug: string) => void }) {
+function PageTree({ space, list, current, q, onOpen }: { space: WikiSpace; list: PageListState; current: string; q: string; onOpen: (slug: string) => void }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const root = useMemo(() => buildPageTree(space.pages), [space.pages]);
+  const root = useMemo(() => buildPageTree(space.pages ?? []), [space.pages]);
   const ql = q.trim().toLowerCase();
   const render = (n: PageNode, depth: number): (JSX.Element | null)[] => sortedChildren(n).map((c) => {
     const label = c.page ? c.page.title : c.name;
@@ -227,6 +232,15 @@ function PageTree({ space, current, q, onOpen }: { space: WikiSpace; current: st
       </div>
     );
   });
+  if (!space.pages) {
+    return (
+      <div className="ptree" id="wk-tree" aria-busy={!list.error}>
+        {list.error
+          ? <p className="faint" style={{ margin: 6 }}>The page list could not load: {(list.error as Error).message} <button className="btn sm" onClick={list.retry}>Retry</button></p>
+          : <p className="faint" id="wk-tree-loading" style={{ margin: 6 }}>Loading pages… Large wikis can take a while; the page opens without waiting.</p>}
+      </div>
+    );
+  }
   const items = render(root, 0).filter(Boolean);
   return <div className="ptree" id="wk-tree">{items.length ? items : <p className="faint" style={{ margin: 6 }}>{space.pages.length ? 'No pages match.' : 'No pages yet.'}</p>}</div>;
 }
