@@ -7,6 +7,7 @@ import { LIST_RE } from '../../lib/markdown/render';
 import { applyTableOp, cellPos, newTable, stepCell, tableAt, tableText, type Align, type TableModel, type TableOp } from '../../lib/wiki/tables';
 import { fillTemplate } from '../../lib/wiki/templates';
 import { today } from '../../lib/format';
+import { DIAGRAMS, diagramFence, type DiagramId } from '../../lib/markdown/mermaid';
 
 const main = (v: EditorView) => v.state.selection.main;
 
@@ -198,7 +199,7 @@ export const isListLine = (view: EditorView) => LIST_RE.test(view.state.doc.line
 /* ---- registry used by the toolbar, the slash menu and shortcuts ---- */
 export type CommandId =
   | 'undo' | 'redo' | 'bold' | 'italic' | 'strike' | 'code' | 'mark' | 'kbd' | 'ul' | 'ol' | 'task' | 'quote' | 'indent' | 'outdent'
-  | 'link' | 'hr' | 'codeblock' | 'table3' | 'mermaid' | 'sequence' | 'math' | 'mathInline' | 'details' | 'toc' | 'footnote' | 'date'
+  | 'link' | 'hr' | 'codeblock' | 'table3' | DiagramId | 'math' | 'mathInline' | 'details' | 'toc' | 'footnote' | 'date'
   | 'note' | 'tip' | 'important' | 'warning' | 'caution' | 'pagelink' | 'mention' | 'issue' | 'mr' | 'emoji'
   | 'h0' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
 
@@ -209,8 +210,7 @@ export const COMMANDS: Record<CommandId, (v: EditorView) => void> = {
   ul: (v) => toggleList(v, 'ul'), ol: (v) => toggleList(v, 'ol'), task: (v) => toggleList(v, 'task'), quote: (v) => toggleList(v, 'quote'),
   indent: (v) => indentList(v, 1), outdent: (v) => indentList(v, -1), link, hr: (v) => insertSnippet(v, '---', true), codeblock: (v) => codeBlock(v),
   table3: (v) => insertTable(v, 3, 2),
-  mermaid: (v) => insertSnippet(v, '```mermaid\ngraph LR\n  A[⟨Start⟩] --> B[Next step]\n  B --> C{Decision}\n  C -->|Yes| D[Done]\n  C -->|No| B\n```', true),
-  sequence: (v) => insertSnippet(v, '```mermaid\nsequenceDiagram\n  participant U as ⟨User⟩\n  participant A as API\n  U->>A: Request\n  A-->>U: Response\n```', true),
+  ...(Object.fromEntries(DIAGRAMS.map((d) => [d.id, (v: EditorView) => insertSnippet(v, diagramFence(d.src), true)])) as Record<DiagramId, (v: EditorView) => void>),
   math: (v) => insertSnippet(v, '```math\n⟨a^2 + b^2 = c^2⟩\n```', true), mathInline: (v) => insertSnippet(v, '$`⟨x^2⟩`$'),
   details: (v) => insertSnippet(v, '<details>\n<summary>⟨Summary⟩</summary>\n\nHidden content\n\n</details>', true),
   toc: (v) => insertSnippet(v, '[[_TOC_]]', true), footnote, date: (v) => insertSnippet(v, today()),

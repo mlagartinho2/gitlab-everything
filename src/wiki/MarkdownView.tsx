@@ -1,5 +1,5 @@
-import { forwardRef, useEffect, useRef, type MouseEvent } from 'react';
-import { renderMermaid } from '../lib/markdown/extras';
+import { forwardRef, useLayoutEffect, useRef, type MouseEvent } from 'react';
+import { renderDiagrams } from '../lib/markdown/diagrams';
 import { findAnchor } from '../lib/markdown/render';
 import { useOverlays } from '../state/overlays';
 import { useCopy, useToast } from '../state/toast';
@@ -22,11 +22,17 @@ export const MarkdownView = forwardRef<HTMLDivElement, Props>(function MarkdownV
   const overlays = useOverlays();
   const copy = useCopy();
   const toast = useToast();
-  useEffect(() => { if (inner.current) renderMermaid(inner.current); }, [html]);
+  useLayoutEffect(() => { renderDiagrams(inner.current); }, [html]);
 
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     const box = inner.current!;
     const target = e.target as HTMLElement;
+    const toggle = target.closest('[data-code-toggle]');
+    if (toggle) {
+      const shown = toggle.closest('.diagram')?.classList.toggle('show-code');
+      toggle.textContent = shown ? 'Diagram' : 'Code';
+      return;
+    }
     const cp = target.closest('[data-copy]');
     if (cp) { copy(cp.closest('.code')?.querySelector('pre')?.innerText || ''); return; }
     if (target instanceof HTMLInputElement && target.classList.contains('task')) {

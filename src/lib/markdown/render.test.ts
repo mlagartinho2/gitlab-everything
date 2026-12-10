@@ -62,7 +62,7 @@ describe('mdRender', () => {
 
   it('keeps mermaid source for the diagram renderer and highlights code', () => {
     const out = html('```mermaid\ngraph LR\nA-->B\n```\n\n```js\nconst a = 1;\n```');
-    expect(out).toContain('class="mermaid-box"');
+    expect(out).toContain('data-diagram="mermaid"');
     expect(out).toContain('hljs-keyword');
   });
 

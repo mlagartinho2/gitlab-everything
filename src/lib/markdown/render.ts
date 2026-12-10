@@ -16,6 +16,7 @@ import { cap, esc } from '../format';
 import { iconHtml, type IconName } from '../icons';
 import { headingId, isExternal, isUpload, resolveWiki, stripMd } from '../wiki/paths';
 import { EMOJI, highlight, renderMath } from './extras';
+import { diagramBlock } from './mermaid';
 
 export interface RenderContext {
   /** Slugs of the pages in this wiki, to mark links to missing pages. */
@@ -158,7 +159,7 @@ export function mdRender(src: string, ctx: RenderContext = {}): Rendered {
     return `<h${level} id="${ANCHOR_PREFIX}${esc(id)}"${a.attr}><a class="anchor" href="#" data-anchor="${esc(id)}" aria-label="Link to this section">#</a>${inline(text)}</h${level}>`;
   }
   function codeBlock(code: string, lang: string, attr: string): string {
-    if (lang === 'mermaid') return `<div class="mermaid-box"${attr} data-mermaid="${esc(code)}"><pre><code>${esc(code)}</code></pre></div>`;
+    if (lang === 'mermaid') return diagramBlock(code, attr);
     if (lang === 'math') return `<div class="math-block"${attr}>${renderMath(code, true)}</div>`;
     return `<div class="code"${attr}><div class="code-h"><span>${esc(lang || 'text')}</span><button type="button" data-copy>Copy</button></div><pre><code class="hljs">${highlight(code, lang)}</code></pre></div>`;
   }

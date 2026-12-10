@@ -111,11 +111,17 @@ src/
     editor/commands.ts    Formatting and table commands
     editor/completions.ts /, [[, #, !, @ and : suggestions
     editor/parts.tsx      Popovers, side panel, changes view, template picker
+    rich/RichEditor.tsx   Rich text editor (ProseMirror, lazy-loaded): node views, suggestions, table bar, link box
+    rich/diagramEdit.ts   Click to edit a Mermaid diagram on its drawing: what was clicked, the selection, the bar
   lib/
     format.ts, icons.ts, labels.ts, lru.ts, limit.ts
     markdown/render.ts    Markdown renderer
-    markdown/extras.ts    Emoji, highlighting, math, Mermaid
+    markdown/extras.ts    Emoji, highlighting, math
+    markdown/mermaid.ts   Diagram templates, diagram names, Mermaid errors explained, the diagram block's HTML
+    markdown/mermaidEdit.ts  Line-by-line edits of flowchart, sequence, state, ER and C4 code
+    markdown/diagrams.ts  Draws Mermaid blocks (lazy Mermaid, sanitised SVG, cache, last good drawing)
     markdown/sanitize.ts  Cleans GitLab-rendered HTML
+    rich/schema.ts, markdown.ts, commands.ts  Rich text: document model, Markdown in and out, commands
     wiki/paths.ts, tables.ts, checks.ts, diff.ts, templates.ts, tree.ts
   state/
     toast.tsx             useToast(), useCopy()
@@ -273,7 +279,9 @@ The workspace replaces the whole screen (`.wk`, fixed, full viewport). *Portal* 
 ### 8.2 Editor
 **Screen:** top bar (cancel/close with unsaved-changes guard, wiki selector for new pages, title with slug preview, view switch, status, Save), toolbar, banners, panes, status bar.
 
-**Views:** Write · Split (source and preview, scroll-synced, toggle *Scroll together*) · Preview · Changes (line diff against the version opened, or against the version someone else saved). On phones Split falls back to Write.
+**Views:** Write · Split (source and preview, scroll-synced, toggle *Scroll together*) · Preview · Changes (line diff against the version opened, or against the version someone else saved). On phones Split falls back to Write. In rich text the views are Write and Changes.
+
+**Markdown or rich text:** a *Markdown / Rich text* switch (`#wk-mode`) at the right of the toolbar. Markdown is the default; the choice is kept per browser (`rich` in the preferences). Rich text is ported from Arch (the sibling project) and described in §8.3. GitLab still gets Markdown: the Markdown source follows every change made in rich text, so saving, drafts, checks and Changes work the same in both modes.
 
 **Source editing (CodeMirror 6):**
 - Markdown syntax highlighting, including inside fenced code blocks for every language in `@codemirror/language-data` (loaded on demand)
@@ -286,7 +294,7 @@ The workspace replaces the whole screen (`.wk`, fixed, full viewport). *Portal* 
 **Toolbar:**
 - Formatting: undo, redo, heading menu (paragraph, H1–H6), bold, italic, strikethrough, inline code, highlight.
 - Lists and blocks: bulleted, numbered and task lists, quote, outdent, indent, link, image or file upload, table size picker, code block with a language menu, divider.
-- **Insert** menu: flowchart, sequence diagram, math block, inline math, collapsible section, callouts (note, tip, important, warning, caution), table of contents, footnote, today's date, mention, issue and MR reference, emoji, keyboard key.
+- **Insert** menu: under *Diagrams (Mermaid)* eight templates (flowchart, sequence diagram, C4 context, C4 container, state diagram, entity relationship, timeline, architecture; `DIAGRAMS` in `lib/markdown/mermaid.ts`), then math block, inline math, collapsible section, callouts (note, tip, important, warning, caution), table of contents, footnote, today's date, mention, issue and MR reference, emoji, keyboard key.
 - **Table** group, shown only when the cursor is in a table: insert row above or below, insert column left or right, delete row or column, align left, centre or right, tidy.
 - Right side: templates, find, wrap, line numbers, and the side panel (outline, checks with a problem count, shortcuts).
 
@@ -347,7 +355,28 @@ Suggestions never open inside code.
 
 **Templates:** blank, runbook, architecture decision, how-to, meeting notes, incident review, onboarding. A new empty page shows the template picker; the Templates menu inserts one at the cursor. `%TODAY%` becomes the current date.
 
-**Preferences** (`wiki/prefs.ts`, `localStorage` key `gle-wiki-prefs`): view, side panel, page list open, full width, wrap, line numbers, scroll together, renderer.
+**Preferences** (`wiki/prefs.ts`, `localStorage` key `gle-wiki-prefs`): view, side panel, page list open, full width, wrap, line numbers, scroll together, renderer, rich text.
+
+### 8.3 Rich text (ported from Arch)
+
+Rich text is a view of the page's Markdown, never a second format. The engine is ProseMirror with markdown-it to read Markdown; the module loads the first time someone switches to rich text.
+
+- **What it holds** (`lib/rich/schema.ts`): paragraphs, headings 1–6, bold, italic, strikethrough, inline code, links, images, line breaks, bulleted, numbered and task lists (nested), quotes, callouts (`> [!NOTE]` and the other four kinds), collapsible sections (`<details>`), code blocks with a language (Mermaid and math included), horizontal rules, GFM tables (one header row, column alignment, `<br>` in cells), and inline math ``$`…`$``.
+- **Markdown blocks:** a top-level block rich text can't hold exactly stays Markdown, in a dashed box labelled MARKDOWN, edited as text and saved as written: an alert with a title, HTML (`<kbd>`…), footnotes, `[[_TOC_]]`, `==highlight==`, reference links, `$$` math. A `$$` block is drawn with KaTeX and its source shows while the cursor is in it.
+- **Only edited blocks are rewritten** (`lib/rich/markdown.ts`): every block remembers its source; untouched blocks are written back byte for byte with their blank lines, so opening rich text and saving changes nothing. Edited blocks use the house style (`-` bullets, `1.`, `- [ ]`, `**bold**`, `_italic_`, `~~strike~~`, fenced code, `#` headings, `| a | b |` tables). Typed text is escaped so it reads back the same; `#12`, `!4`, `@user`, URLs and `[[wiki links]]` are left as typed.
+- **Toolbar:** the same toolbar acts on rich text. Highlight, templates, find, wrap and line numbers are Markdown only. **Link** (Mod+K) opens a small box to type, change or remove the address.
+- **Markdown shortcuts while typing:** `# ` … `###### `, `- `, `1. `, `[ ] `, `> `, ```` ``` ````, `---`, `**x**`, `*x*`, `~~x~~`, `` `x` ``. Backspace right after a shortcut undoes it.
+- **Suggestions:** `/` at the start of an empty line (the blocks rich text has; the highlighted diagram template is drawn beside the list), `@` members, `#` issues, `!` merge requests, `[[` pages (inserted as a link). ↑/↓, Enter or Tab, Esc.
+- **Chips:** `@user`, `#12`, `!4` and `[[page]]` are drawn as chips; they stay plain text in Markdown.
+- **Tasks** are real checkboxes. **Callouts** are coloured boxes with a menu for their kind. **Collapsible sections** are always open while editing; Enter in the summary moves into the content.
+- **Table bar** above a table while the cursor is in it: add a row above or below and a column left or right, align the column, move a row or column, sort the body rows by the column (A→Z, Z→A, numbers by value), delete a row, column or the table. Tab moves to the next cell and adds a row after the last one. The first row always stays the header row.
+- **Link popover:** with the cursor in a link, its address with Open ↗ (http, https and mailto only), Edit and Remove. Mod+click opens a link.
+- **Paste:** Word, Google Docs, Sheets, Excel and web pages keep headings, lists, emphasis, links, images and tables; plain text is read as Markdown; tab-separated lines become a table; Shift+paste pastes plain paragraphs. Pasted or dropped files are uploaded as in Markdown, with a grey chip while they upload.
+- **Code blocks** have a language menu in their header.
+- **Diagrams:** a Mermaid block shows as its drawing (at most 440 px high), its type in the header ("Sequence diagram · Mermaid") and **✎ Edit diagram**. With the cursor in its code (Edit diagram, a double-click, or a new diagram from `/` or Insert) the code, with line numbers and coloured keywords, sits beside the drawing and is redrawn 0.4 s after typing stops. A broken line is marked in the code and explained under the drawing, which stays as the *Last good drawing*. **Done** or Esc goes back to the drawing.
+- **Click to edit on the drawing** (`wiki/rich/diagramEdit.ts`, `lib/markdown/mermaidEdit.ts`): a click on a box, arrow, participant, message, state, transition, entity, relationship or C4 element outlines it and opens a small bar under it; a double-click goes straight to its text. Box: text, shape, + Next step, Connect to…, Delete. Arrow: text, line style, ⇄ Flip, Delete. Participant: name, + Message to…, + Participant, Delete. Message: text, Call/Reply, ⇄ Flip, Delete. State: name, + Next state, Connect to…, Delete; transition: text, ⇄ Flip, Delete. Entity: name, + Attribute, + Relationship to…, Delete; relationship: text, how many on each side, Delete. C4 element: name, technology, description, + Relation to…, Delete; relation: text, technology, ⇄ Flip, Delete. Changes show at once; **OK** or Enter keeps them, **Cancel** or Esc puts the code back as it was when the bar opened. Each action rewrites one or two lines of the Mermaid code; Mermaid still does the layout.
+- **Math:** inline math and ```` ```math ```` blocks are drawn with KaTeX (a wiki addition; Arch keeps math as Markdown). Double-click inline math to edit its LaTeX in place; a math block shows its LaTeX beside the formula while the cursor is in it.
+- **Keys:** as in Markdown, plus Shift+Enter for a line break and Mod+Enter to leave a code block, callout, section or quote.
 
 ## 9. Markdown rendering contract
 
@@ -369,7 +398,7 @@ Suggestions never open inside code.
 - Heading elements have `id="wkh-<anchor>"`; anchor links use `data-anchor="<anchor>"` and `href="#"`. Use `findAnchor(container, anchor)`, which also understands GitLab's `user-content-` ids. In-page links must never change the URL, because the router owns it.
 - Wiki links carry `data-wiki` (slug) and `data-hash`; missing pages get the class `broken`.
 - References carry `data-ref="<#|!><projectId>:<iid>"`.
-- Mermaid blocks render as `.mermaid-box[data-mermaid]` and are drawn by `renderMermaid(container)` after insertion.
+- Mermaid blocks render as `.diagram[data-diagram="mermaid"]` (`diagramBlock` in `lib/markdown/mermaid.ts`): a header with the diagram's type, **Code** (shows the source) and **Copy**, then the source as the fallback. `renderDiagrams(container)` (`lib/markdown/diagrams.ts`) draws them after insertion: Mermaid loads on first use, runs with `securityLevel: 'strict'` and plain SVG labels, and its SVG goes through DOMPurify. Drawings are cached by theme and source. While a block's source is broken, the last good drawing stays, dimmed, with the error explained (`explainError`: "Can't draw this diagram. Line 3: a message needs “:” before its text, like “A->>B: hello”."); the block gets `data-error-line` and fires a `diagram-error` event.
 
 **GitLab renderer (live):** `POST /markdown` with `gfm: true` and the project path. Output goes through `sanitizeGitLabHtml`: DOMPurify, absolute links and images, in-page anchors rewritten, Mermaid and math placeholders rendered, checkboxes disabled. Task toggling is not available in this mode.
 
@@ -423,8 +452,8 @@ Token scopes: `read_api` for everything read-only; `api` for writes.
 
 | Layer | Location | Covers |
 | --- | --- | --- |
-| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), tables, checks, diff, link resolution, page list updates after writes, least-recently-used limit, request limiter, page list rows (`flattenVisible`), demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings), GraphQL mapping and demo GraphQL (same pipelines and members as REST) |
-| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer (loaded with one GraphQL query), members (one GraphQL query), API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in; a reload shows the stored list at once and then updates it; the wiki directory loads lists as wikis scroll into view; a large page list draws only the rows in view |
+| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), Mermaid templates and error explanations, Mermaid code edits (flowchart, sequence, state, ER, C4), rich text (Markdown round trip, Markdown blocks, callouts, sections, house style, escaping, edited-block-only rewrites, paste, table bar, lists, inline math, wiki links), tables, checks, diff, link resolution, page list updates after writes, least-recently-used limit, request limiter, page list rows (`flattenVisible`), demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings), GraphQL mapping and demo GraphQL (same pipelines and members as REST) |
+| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer (loaded with one GraphQL query), members (one GraphQL query), API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in; a reload shows the stored list at once and then updates it; the wiki directory loads lists as wikis scroll into view; a large page list draws only the rows in view; rich text (Markdown default and remembered, untouched blocks kept, callouts, table bar, links, math, diagram templates from `/`, live drawing, errors explained, click to edit a participant), the reader's diagram header and error |
 
 Run `npm test` and `npm run e2e` before every merge. New features need a unit test for any logic in `lib/` and an end-to-end step for the user-visible flow.
 
@@ -456,7 +485,7 @@ Note for end-to-end tests: CodeMirror ignores Enter for a moment after the sugge
 
 ### Add an editor command or block
 1. Implement it in `wiki/editor/commands.ts` (use `insertSnippet` with ⟨…⟩ to select the placeholder; `block = true` for block content) and register it in `COMMANDS`.
-2. To offer it in `/` and the Insert menu, add it to `SLASH` in `wiki/editor/completions.ts` and give it an icon in `ICON_FOR` (`editor/parts.tsx`).
+2. To offer it in `/` and the Insert menu, add it to `SLASH` in `wiki/editor/completions.ts` and give it an icon in `ICON_FOR` (`editor/parts.tsx`). For rich text, add a command with the same id to `RICH_COMMANDS` (`lib/rich/commands.ts`); the `/` list in rich text shows only ids it has.
 3. Keyboard shortcut: add it to `wikiKeys` in `editor/setup.ts` and to the shortcuts list in `SidePanel`.
 4. If it introduces new syntax, teach `lib/markdown/render.ts` to render it (with a unit test) and keep the `data-line` contract.
 

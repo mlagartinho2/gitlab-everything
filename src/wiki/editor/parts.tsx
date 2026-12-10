@@ -7,6 +7,7 @@ import { lineDiff } from '../../lib/wiki/diff';
 import { TEMPLATES } from '../../lib/wiki/templates';
 import type { IconName } from '../../lib/icons';
 import { SLASH } from './completions';
+import { DIAGRAMS } from '../../lib/markdown/mermaid';
 
 export const MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl';
 export const CODE_LANGS = ['bash', 'javascript', 'typescript', 'json', 'yaml', 'python', 'java', 'kotlin', 'go', 'sql', 'html', 'css', 'xml', 'diff', 'dockerfile', 'plaintext'];
@@ -50,7 +51,7 @@ export function TablePicker({ onPick }: { onPick: (cols: number, rows: number) =
 
 const ICON_FOR: Record<string, IconName | ReactNode> = {
   h1: <b>H1</b>, h2: <b>H2</b>, h3: <b>H3</b>, ul: 'ul', ol: 'ol', task: 'task', quote: 'quote', codeblock: 'code', table3: 'table', hr: 'hr', upload: 'image',
-  pagelink: 'book', mermaid: 'diagram', sequence: 'diagram', math: 'sigma', mathInline: 'sigma', details: 'fold', note: 'issue', tip: 'bulb', important: 'shield',
+  pagelink: 'book', ...Object.fromEntries(DIAGRAMS.map((d) => [d.id, 'diagram'])), math: 'sigma', mathInline: 'sigma', details: 'fold', note: 'issue', tip: 'bulb', important: 'shield',
   warning: 'warn', caution: 'warn', toc: 'toc', footnote: 'fn', date: 'cal', mention: 'at', issue: 'issue', mr: 'merge', emoji: 'smile', kbd: 'keys',
 };
 export const slashIcon = (id: string) => { const v = ICON_FOR[id]; return typeof v === 'string' ? <Icon name={v as IconName} /> : v; };

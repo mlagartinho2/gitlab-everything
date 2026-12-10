@@ -71,7 +71,7 @@ test('read, edit and save a wiki page', async ({ page }) => {
   await page.keyboard.press('Enter');
   await page.keyboard.type('/flow');
   await accept(page, 'Flowchart');
-  await expect(page.locator('#wk-prev-md .mermaid-box svg')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#wk-prev-md .diagram svg')).toBeVisible({ timeout: 15_000 });
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
