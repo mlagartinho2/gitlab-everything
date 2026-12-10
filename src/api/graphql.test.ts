@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { PIPELINES_QUERY, gidNumber, projectGid, toPipeline, type PipelinesResult } from './graphql';
+import { GROUP_MEMBERS_QUERY, PIPELINES_QUERY, gidNumber, projectGid, splitGroupMembers, toPipeline, type GqlMember, type GroupMembersResult, type PipelinesResult } from './graphql';
+import { memberRows } from './hooks';
 import { resolve } from './mock/graphql';
 import { demoDb, resetDemo, route } from './mock/router';
-import type { Pipeline } from './types';
+import type { Member, Pipeline } from './types';
 
 describe('GraphQL mapping', () => {
   it('reads numeric ids from global ids', () => {
@@ -40,5 +41,29 @@ describe('demo GraphQL', () => {
   });
   it('reports queries it does not model as GraphQL errors', () => {
     expect(resolve('query Nope { x }', {}).data).toMatchObject({ errors: [{ message: expect.stringContaining('Nope') }] });
+  });
+
+  it('answers the members query with the same people and access as the REST endpoints', () => {
+    const D = demoDb();
+    const nodesOf = (path: string, first?: number) => {
+      const out: GqlMember[] = [];
+      let after: string | null = null;
+      for (;;) {
+        const r = resolve(GROUP_MEMBERS_QUERY, { path, after, first }).data as { data: GroupMembersResult };
+        out.push(...r.data.group!.groupMembers.nodes);
+        if (!r.data.group!.groupMembers.pageInfo.hasNextPage) return out;
+        after = r.data.group!.groupMembers.pageInfo.endCursor;
+      }
+    };
+    const shape = (rows: ReturnType<typeof memberRows>) => rows.map((r) => ({ id: r.user.id, name: r.user.name, best: r.best, where: r.where }));
+    for (const g of D.groups) {
+      const { all, bySubgroup } = splitGroupMembers(g.full_path, nodesOf(g.full_path, 7));
+      const viaGraphql = memberRows(g.full_path, all, [...bySubgroup].map(([path, members]) => ({ path, members })));
+      const subs = D.groups.filter((x) => x.full_path.startsWith(g.full_path + '/'));
+      const viaRest = memberRows(g.full_path, route('GET', `/groups/${g.id}/members/all`).data as Member[],
+        subs.map((d) => ({ path: d.full_path, members: route('GET', `/groups/${d.id}/members`).data as Member[] })).filter((x) => x.members.length));
+      expect(viaRest.length).toBeGreaterThan(0);
+      expect(shape(viaGraphql)).toEqual(shape(viaRest));
+    }
   });
 });

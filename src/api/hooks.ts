@@ -4,7 +4,7 @@ import { DAY, HOUR, byDate } from '../lib/format';
 import { createLimiter } from '../lib/limit';
 import { applyPageChange } from '../lib/wiki/tree';
 import { get, getAll, graphql, groupPath, write } from './client';
-import { PIPELINES_QUERY, gidNumber, projectGid, toPipeline, type PipelinesResult } from './graphql';
+import { GROUP_MEMBERS_QUERY, PIPELINES_QUERY, gidNumber, projectGid, splitGroupMembers, toPipeline, type GqlMember, type GroupMembersResult, type PipelinesResult } from './graphql';
 import { connection, useConnection, type Connection } from './connection';
 import { canStorePageLists, pageListKey, readPageList, savePageList } from './pageListCache';
 import type { GitLabEvent, Group, Issue, Member, MergeRequest, Pipeline, Project, User, WikiPageMeta } from './types';
@@ -138,23 +138,46 @@ export function useMembers(tree: Tree, scope: Scope) {
         const l = await getAll<Member>(`/projects/${scope.id}/members/all`);
         return l.map((m) => ({ user: m, best: m.access_level, where: [{ path: scope.full_path, level: m.access_level, expires: m.expires_at }] }));
       }
+      // One paginated GraphQL query for the group and every subgroup; REST needs one call per subgroup.
+      if (!graphqlOff.has(key)) {
+        try {
+          const nodes: GqlMember[] = [];
+          let after: string | null = null;
+          for (let page = 0; page < 10; page++) {
+            const r: GroupMembersResult = await graphql<GroupMembersResult>(GROUP_MEMBERS_QUERY, { path: scope.full_path, after });
+            if (!r.group) throw new Error('Group not found');
+            nodes.push(...r.group.groupMembers.nodes);
+            if (!r.group.groupMembers.pageInfo.hasNextPage) break;
+            after = r.group.groupMembers.pageInfo.endCursor;
+          }
+          const { all, bySubgroup } = splitGroupMembers(scope.full_path, nodes);
+          return memberRows(scope.full_path, all, [...bySubgroup].map(([path, members]) => ({ path, members })));
+        } catch {
+          graphqlOff.add(key);
+        }
+      }
       const desc = tree.groups.filter((x) => x.id !== scope.id && inGroup(x.full_path, scope)).slice(0, 25);
       const [inh, ...direct] = await Promise.all([
         getAll<Member>(`${groupPath(scope.id)}/members/all`),
-        ...desc.map((d) => getAll<Member>(`${groupPath(d.id)}/members`).then((l) => l.map((m) => ({ ...m, _g: d }))).catch(() => [])),
+        ...desc.map((d) => getAll<Member>(`${groupPath(d.id)}/members`).then((members) => ({ path: d.full_path, members })).catch(() => ({ path: d.full_path, members: [] as Member[] }))),
       ]);
-      const by = new Map<number, MemberRow>();
-      const add = (m: Member, path: string) => {
-        const e = by.get(m.id) || { user: m, best: 0, where: [] };
-        e.where.push({ path, level: m.access_level, expires: m.expires_at });
-        e.best = Math.max(e.best, m.access_level);
-        by.set(m.id, e);
-      };
-      inh.forEach((m) => add(m, scope.full_path));
-      (direct.flat() as (Member & { _g: Group })[]).forEach((m) => add(m, m._g.full_path));
-      return [...by.values()].sort((a, b) => b.best - a.best || a.user.name.localeCompare(b.user.name));
+      return memberRows(scope.full_path, inh as Member[], direct as { path: string; members: Member[] }[]);
     },
   });
+}
+
+/** One row per person: their best access and every place that grants it (the group itself first, then subgroups). */
+export function memberRows(scopePath: string, all: Member[], subgroups: { path: string; members: Member[] }[]): MemberRow[] {
+  const by = new Map<number, MemberRow>();
+  const add = (m: Member, path: string) => {
+    const e = by.get(m.id) || { user: m, best: 0, where: [] };
+    e.where.push({ path, level: m.access_level, expires: m.expires_at });
+    e.best = Math.max(e.best, m.access_level);
+    by.set(m.id, e);
+  };
+  all.forEach((m) => add(m, scopePath));
+  [...subgroups].sort((a, b) => a.path.localeCompare(b.path)).forEach((s) => s.members.forEach((m) => add(m, s.path)));
+  return [...by.values()].sort((a, b) => b.best - a.best || a.user.name.localeCompare(b.user.name));
 }
 
 export function useEvents(tree: Tree, scope: Scope) {

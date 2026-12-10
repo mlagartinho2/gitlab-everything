@@ -28,5 +28,27 @@ export function resolve(query: string, variables: Record<string, unknown>): GqlR
     }));
     return { status: 200, data: { data: { projects: { nodes } } } };
   }
+  if (op === 'PortalGroupMembers') {
+    const path = String(variables.path ?? '');
+    const g = D.groups.find((x) => x.full_path === path);
+    if (!g) return { status: 200, data: { data: { group: null } } };
+    const under = (fp: string, root: string) => fp === root || fp.startsWith(root + '/');
+    const gql = (id: number) => { const u = D.users.find((x) => x.id === id)!; return { id: `gid://gitlab/User/${u.id}`, username: u.username, name: u.name, state: u.state ?? 'active', avatarUrl: u.avatar_url ?? null, webUrl: u.web_url ?? null }; };
+    // Direct and inherited (ancestors), then the direct members of every subgroup, like GitLab's relations.
+    const all = D.membership.filter((m) => {
+      const mg = D.groups.find((x) => x.id === m.group_id)!;
+      return under(path, mg.full_path) || under(mg.full_path, path);
+    }).map((m) => ({
+      accessLevel: { integerValue: m.access_level },
+      expiresAt: m.expires_at ? `${m.expires_at}T00:00:00Z` : null,
+      group: { fullPath: D.groups.find((x) => x.id === m.group_id)!.full_path },
+      user: gql(m.user_id),
+    }));
+    const first = Math.min(Number(variables.first ?? 100), 100);
+    const start = variables.after ? Number(variables.after) : 0;
+    const nodes = all.slice(start, start + first);
+    const end = start + nodes.length;
+    return { status: 200, data: { data: { group: { groupMembers: { pageInfo: { hasNextPage: end < all.length, endCursor: String(end) }, nodes } } } } };
+  }
   return { status: 200, data: { errors: [{ message: `The demo does not model the GraphQL query ${op ?? '(unnamed)'}.` }] } };
 }

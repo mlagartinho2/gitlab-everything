@@ -3,7 +3,7 @@
  * many REST requests, and the mapping of their results to the REST shapes in `types.ts`, so the
  * views do not care which API answered. Field names checked against the gitlab.com schema (Dec 2026).
  */
-import type { Pipeline, PipelineStatus, Project, User } from './types';
+import type { Member, Pipeline, PipelineStatus, Project, User } from './types';
 
 /** Numeric id from a global id such as `gid://gitlab/Ci::Pipeline/123`. */
 export const gidNumber = (gid: string) => Number(gid.slice(gid.lastIndexOf('/') + 1));
@@ -38,4 +38,52 @@ export function toPipeline(n: GqlPipeline, project: Pick<Project, 'id' | 'web_ur
     ref: n.ref ?? '', sha: n.sha ?? '', source: n.source ?? undefined, created_at: n.createdAt, updated_at: n.updatedAt,
     duration: n.duration, user: n.user ? toUser(n.user) : undefined, web_url: `${project.web_url}/-/pipelines/${id}`,
   };
+}
+
+/**
+ * Members of a group: direct, inherited and shared (what REST `members/all` returns) plus the
+ * direct members of every subgroup (`DESCENDANTS`), in one paginated query. Each node says which
+ * group grants it.
+ */
+export const GROUP_MEMBERS_QUERY = `query PortalGroupMembers($path: ID!, $after: String) {
+  group(fullPath: $path) {
+    groupMembers(relations: [DIRECT, INHERITED, SHARED_FROM_GROUPS, DESCENDANTS], first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { accessLevel { integerValue } expiresAt group { fullPath } user { id username name state avatarUrl webUrl } }
+    }
+  }
+}`;
+export interface GqlMember {
+  accessLevel: { integerValue: number } | null;
+  expiresAt: string | null;
+  group: { fullPath: string } | null;
+  user: (GqlUser & { state?: string | null }) | null;
+}
+export interface GroupMembersResult {
+  group: { groupMembers: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: GqlMember[] } } | null;
+}
+
+/**
+ * GraphQL members as the REST calls would return them: `all` is one entry per user with their best
+ * access from the group itself, its ancestors and shares (REST `members/all`); `bySubgroup` holds the
+ * direct members of each subgroup (REST `members` per subgroup).
+ */
+export function splitGroupMembers(scopePath: string, nodes: GqlMember[]): { all: Member[]; bySubgroup: Map<string, Member[]> } {
+  const all = new Map<number, Member>();
+  const bySubgroup = new Map<string, Member[]>();
+  for (const n of nodes) {
+    if (!n.user) continue;
+    const m: Member = {
+      ...toUser(n.user), state: n.user.state ?? undefined,
+      access_level: n.accessLevel?.integerValue ?? 0, expires_at: n.expiresAt ? n.expiresAt.slice(0, 10) : null,
+    };
+    const where = n.group?.fullPath ?? scopePath;
+    if (where.startsWith(scopePath + '/')) {
+      bySubgroup.set(where, [...(bySubgroup.get(where) ?? []), m]);
+    } else {
+      const cur = all.get(m.id);
+      if (!cur || cur.access_level < m.access_level) all.set(m.id, m);
+    }
+  }
+  return { all: [...all.values()], bySubgroup };
 }

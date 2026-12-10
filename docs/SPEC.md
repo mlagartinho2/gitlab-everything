@@ -170,7 +170,7 @@ To try large, slow wikis in demo mode, set `localStorage['gle-demo-wiki']` to JS
 - **Writes go through `useWrite()`** (or `refreshAfterWrite()` for writes made with `write()` directly), which invalidates every query of the current connection afterwards and waits for them. This is deliberately simple: correctness over minimal refetching. The one exception is wiki page lists (`GET …/wikis`, which can take ~50 s on large wikis): a wiki write patches the cached list right away (page added, removed or renamed) and the lists reload in the background without being waited for.
 - The refresh button in the top bar invalidates everything.
 
-**GraphQL where it saves requests.** Data that REST can only fetch one project or group at a time comes from one GraphQL query instead (`api/graphql.ts`), mapped to the same REST shapes so views don't change. If a GraphQL query fails (blocked, older GitLab, timeout), the hook falls back to the REST requests and uses REST for that connection until the page reloads. So far: pipelines.
+**GraphQL where it saves requests.** Data that REST can only fetch one project or group at a time comes from one GraphQL query instead (`api/graphql.ts`), mapped to the same REST shapes so views don't change. If a GraphQL query fails (blocked, older GitLab, timeout), the hook falls back to the REST requests and uses REST for that connection until the page reloads. So far: pipelines and group members.
 
 Fan-out limits (protect large instances):
 
@@ -181,7 +181,7 @@ Fan-out limits (protect large instances):
 | Pipelines | last 14 days, 30 most recently active projects in scope, up to 100 each: one GraphQL query (REST fallback: one request per project) |
 | Events | 15 most recently active projects, 20 each |
 | Wiki page lists (directory) | Only wikis scrolled into view (first 8 at once), at most 4 requests at a time; *Load and search all wikis* loads the rest |
-| Members: direct grants | 25 subgroups |
+| Members (group scope) | One paginated GraphQL query, up to 10 pages × 100 memberships, covering every subgroup (REST fallback: `members/all` plus 25 subgroups) |
 
 ## 6. Routing, scope and views
 
@@ -382,7 +382,7 @@ Suggestions never open inside code.
 | Issues | `GET /groups/:id/issues?scope=all&state=…`, `GET /projects/:id/issues/:iid`, `POST /projects/:id/issues`, `PUT /projects/:id/issues/:iid` (`state_event=close`) |
 | Pipelines | GraphQL `PortalPipelines`: `projects(ids:) { pipelines(updatedAfter:) }`; fallback `GET /projects/:id/pipelines?updated_after=…`; `GET /projects/:id/pipelines/:id/jobs`, `POST /projects/:id/pipelines/:id/retry` |
 | Repository | `GET /projects/:id/repository/branches`, `GET /projects/:id/repository/commits` |
-| Members | `GET /groups/:id/members/all`, `GET /groups/:id/members`, `GET /projects/:id/members/all` |
+| Members | GraphQL `PortalGroupMembers`: `group(fullPath:) { groupMembers(relations: [DIRECT, INHERITED, SHARED_FROM_GROUPS, DESCENDANTS]) }`; fallback `GET /groups/:id/members/all`, `GET /groups/:id/members`; `GET /projects/:id/members/all` |
 | Activity | `GET /projects/:id/events` |
 | Search | `GET /groups/:id/search`, `GET /projects/:id/search` (`projects`, `issues`, `merge_requests`, `wiki_blobs`) |
 | Wikis | `GET/POST /projects/:id/wikis`, `GET/PUT/DELETE /projects/:id/wikis/:slug`, `POST /projects/:id/wikis/attachments`; the same under `/groups/:id/wikis` (Premium) |
@@ -423,8 +423,8 @@ Token scopes: `read_api` for everything read-only; `api` for writes.
 
 | Layer | Location | Covers |
 | --- | --- | --- |
-| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), tables, checks, diff, link resolution, page list updates after writes, least-recently-used limit, request limiter, page list rows (`flattenVisible`), demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings), GraphQL mapping and demo GraphQL (same pipelines as REST) |
-| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer (loaded with one GraphQL query), members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in; a reload shows the stored list at once and then updates it; the wiki directory loads lists as wikis scroll into view; a large page list draws only the rows in view |
+| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), tables, checks, diff, link resolution, page list updates after writes, least-recently-used limit, request limiter, page list rows (`flattenVisible`), demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings), GraphQL mapping and demo GraphQL (same pipelines and members as REST) |
+| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer (loaded with one GraphQL query), members (one GraphQL query), API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in; a reload shows the stored list at once and then updates it; the wiki directory loads lists as wikis scroll into view; a large page list draws only the rows in view |
 
 Run `npm test` and `npm run e2e` before every merge. New features need a unit test for any logic in `lib/` and an end-to-end step for the user-visible flow.
 
@@ -486,7 +486,7 @@ Add `[method, path, description, 1?]` to `CATALOG` in `views/ApiExplorer.tsx`. U
 5. **Saved filters and URL state:** encode list filters in the query string so views can be shared.
 6. **Labels and milestones views** across the group tree.
 7. **Wiki:** page move/rename UI, clear-drafts control, outline drag-to-reorder of sections, link picker for uploads.
-8. **Performance:** more GraphQL where it reduces fan-out (members across subgroups next; pipelines done); virtualised tables for very large groups.
+8. **Performance:** more GraphQL where it reduces fan-out (pipelines and members done); virtualised tables for very large groups.
 9. **Notifications:** poll pipelines for the current scope and notify on new failures.
 
 **Designs in progress** (with open questions) are in `docs/design/`: reports (`reports.md`), large wikis (`wiki-performance.md`) and the wiki assistant (`wiki-assistant.md`).
