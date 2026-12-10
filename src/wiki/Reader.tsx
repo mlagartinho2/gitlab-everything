@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { enc, request } from '../api/client';
 import { useConnection } from '../api/connection';
@@ -9,7 +9,7 @@ import { useNames } from '../components/names';
 import { ago, countWords, readingMinutes } from '../lib/format';
 import { findAnchor, mdRender } from '../lib/markdown/render';
 import { sanitizeGitLabHtml } from '../lib/markdown/sanitize';
-import { buildPageTree, sortedChildren, type PageNode } from '../lib/wiki/tree';
+import { buildPageTree, flattenVisible, type TreeRow } from '../lib/wiki/tree';
 import { useCopy, useToast } from '../state/toast';
 import { MarkdownView } from './MarkdownView';
 import { useWikiPrefs, wikiPrefs } from './prefs';
@@ -215,28 +215,36 @@ export function Reader({ tree, space, list }: { tree: Tree; space: WikiSpace; li
   );
 }
 
+/** Row height of the page list in px (button height plus the gap); used to draw only the rows in view. */
+const ROW = 27;
+/** Above this many rows the page list draws only the rows in view (plus a margin). */
+const VIRTUAL_FROM = 300;
+
 function PageTree({ space, list, current, q, onOpen }: { space: WikiSpace; list: PageListState; current: string; q: string; onOpen: (slug: string) => void }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const root = useMemo(() => buildPageTree(space.pages ?? []), [space.pages]);
-  const ql = q.trim().toLowerCase();
-  const render = (n: PageNode, depth: number): (JSX.Element | null)[] => sortedChildren(n).map((c) => {
-    const label = c.page ? c.page.title : c.name;
-    const sub = c.children.size ? render(c, depth + 1).filter(Boolean) : [];
-    if (ql && !label.toLowerCase().includes(ql) && !c.path.toLowerCase().includes(ql) && !sub.length) return null;
-    const isOpen = !!ql || open.has(c.path) || current.startsWith(c.path + '/');
-    const toggle = () => setOpen((s) => { const x = new Set(s); if (x.has(c.path)) x.delete(c.path); else x.add(c.path); return x; });
-    return (
-      <div key={c.path}>
-        <div className={`pnode${c.page ? '' : ' dir'}`} style={{ paddingLeft: depth * 14 }} aria-current={c.page?.slug === current ? 'page' : undefined}>
-          {c.children.size ? <button className="tw" onClick={toggle} aria-expanded={isOpen} aria-label={`Expand ${label}`}><Icon name="chev" /></button> : <span className="tw blank" />}
-          {c.page
-            ? <button className="pl" onClick={() => onOpen(c.page!.slug)}><Icon name="book" /><span>{label}</span></button>
-            : <button className="pl" onClick={toggle}><Icon name="group" /><span>{label}</span></button>}
-        </div>
-        {isOpen && sub}
-      </div>
-    );
-  });
+  const fq = useDeferredValue(q);
+  const rows = useMemo(() => flattenVisible(root, { open, current, q: fq }), [root, open, current, fq]);
+  const virtual = rows.length > VIRTUAL_FROM;
+  const box = useRef<HTMLDivElement>(null);
+  const [win, setWin] = useState({ from: 0, to: 120 });
+  // Large lists: follow the page list's scroll position and draw only the rows in view.
+  useEffect(() => {
+    const el = box.current;
+    const nav = el?.closest<HTMLElement>('.wk-nav');
+    if (!virtual || !el || !nav) return;
+    const update = () => {
+      const top = nav.scrollTop - (el.getBoundingClientRect().top - nav.getBoundingClientRect().top + nav.scrollTop);
+      const from = Math.max(0, Math.floor(top / ROW) - 30);
+      const to = from + Math.ceil(nav.clientHeight / ROW) + 60;
+      setWin((w) => (w.from === from && w.to === to ? w : { from, to }));
+    };
+    const frame = requestAnimationFrame(update);
+    nav.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => { cancelAnimationFrame(frame); nav.removeEventListener('scroll', update); window.removeEventListener('resize', update); };
+  }, [virtual]);
+
   if (!space.pages) {
     return (
       <div className="ptree" id="wk-tree" aria-busy={!list.error}>
@@ -246,11 +254,28 @@ function PageTree({ space, list, current, q, onOpen }: { space: WikiSpace; list:
       </div>
     );
   }
-  const items = render(root, 0).filter(Boolean);
+  const row = ({ node: c, depth, open: isOpen }: TreeRow, style?: CSSProperties) => {
+    const label = c.page ? c.page.title : c.name;
+    const toggle = () => setOpen((s) => { const x = new Set(s); if (x.has(c.path)) x.delete(c.path); else x.add(c.path); return x; });
+    return (
+      <div key={c.path} className={`pnode${c.page ? '' : ' dir'}`} style={{ paddingLeft: depth * 14, ...style }} aria-current={c.page?.slug === current ? 'page' : undefined}>
+        {c.children.size ? <button className="tw" onClick={toggle} aria-expanded={isOpen} aria-label={`Expand ${label}`}><Icon name="chev" /></button> : <span className="tw blank" />}
+        {c.page
+          ? <button className="pl" onClick={() => onOpen(c.page!.slug)}><Icon name="book" /><span>{label}</span></button>
+          : <button className="pl" onClick={toggle}><Icon name="group" /><span>{label}</span></button>}
+      </div>
+    );
+  };
   return (
-    <div className="ptree" id="wk-tree">
+    <div className="ptree" id="wk-tree" ref={box}>
       {list.storedAt != null && <p className="faint" id="wk-tree-stored" style={{ margin: 6, fontSize: 12 }}>Page list from {ago(new Date(list.storedAt).toISOString())}, updating…</p>}
-      {items.length ? items : <p className="faint" style={{ margin: 6 }}>{space.pages.length ? 'No pages match.' : 'No pages yet.'}</p>}
+      {!rows.length ? <p className="faint" style={{ margin: 6 }}>{space.pages.length ? 'No pages match.' : 'No pages yet.'}</p>
+        : !virtual ? rows.map((r) => row(r))
+          : (
+            <div style={{ position: 'relative', height: rows.length * ROW }} data-rows={rows.length}>
+              {rows.slice(win.from, win.to).map((r, i) => row(r, { position: 'absolute', top: (win.from + i) * ROW, left: 0, right: 0 }))}
+            </div>
+          )}
     </div>
   );
 }

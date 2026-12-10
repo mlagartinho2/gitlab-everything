@@ -1,6 +1,7 @@
-import { QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo } from 'react';
 import { DAY, HOUR, byDate } from '../lib/format';
+import { createLimiter } from '../lib/limit';
 import { applyPageChange } from '../lib/wiki/tree';
 import { get, getAll, groupPath, write } from './client';
 import { connection, useConnection, type Connection } from './connection';
@@ -155,10 +156,7 @@ export interface WikiSpace {
   base: string; // API path to the wiki, e.g. /projects/1011/wikis
   /** The page list, or null while it is still loading (`GET …/wikis` can take ~50 s on large wikis). */
   pages: WikiPageMeta[] | null;
-  error?: number | string;
 }
-/** A wiki whose page list has loaded (or failed, with `pages` empty and `error` set). */
-export type LoadedWikiSpace = WikiSpace & { pages: WikiPageMeta[] };
 export const spaceKey = (type: 'group' | 'project', id: number) => `${type}-${id}`;
 export function parseSpaceKey(k: string): { type: 'group' | 'project'; id: number } | null {
   const m = /^(group|project)-(\d+)$/.exec(k);
@@ -174,24 +172,66 @@ export function spaceFor(tree: Tree, key: string): Omit<WikiSpace, 'pages'> | nu
   const p = tree.projMap.get(k.id);
   return p ? { key, type: 'project', id: p.id, name: p.name, path: p.path_with_namespace, web: p.web_url, base: `/projects/${p.id}/wikis` } : null;
 }
-/** Every wiki under the scope: group wikis (Premium) for each group and the project wikis. */
-export function useWikiSpaces(tree: Tree, scope: Scope) {
-  const key = useKey();
-  return useQuery({
-    queryKey: [key, 'wikis', scope.type, scope.id],
-    queryFn: async (): Promise<LoadedWikiSpace[]> => {
-      const spaces: Omit<WikiSpace, 'pages'>[] = [];
-      if (scope.type === 'group') {
-        for (const g of tree.groups.filter((x) => inGroup(x.full_path, scope)).slice(0, 25)) spaces.push(spaceFor(tree, spaceKey('group', g.id))!);
-      }
-      for (const p of scopeProjects(tree, scope).filter((p) => p.wiki_enabled !== false && p.wiki_access_level !== 'disabled').slice(0, 40)) {
-        spaces.push(spaceFor(tree, spaceKey('project', p.id))!);
-      }
-      return Promise.all(spaces.map((s) =>
-        get<WikiPageMeta[]>(s.base).then((pages): LoadedWikiSpace => ({ ...s, pages: Array.isArray(pages) ? pages : [] }))
-          .catch((e): LoadedWikiSpace => ({ ...s, pages: [], error: e.status || 'failed' }))));
-    },
+/** A wiki without its page list: everything the group tree already says about it. */
+export type WikiSpaceMeta = Omit<WikiSpace, 'pages' | 'error'>;
+/**
+ * Every wiki under the scope, straight from the group tree (no requests): the group wikis
+ * (Premium) of the scope and its subgroups, then the project wikis that are turned on.
+ */
+export function wikiSpacesIn(tree: Tree, scope: Scope): WikiSpaceMeta[] {
+  const out: WikiSpaceMeta[] = [];
+  if (scope.type === 'group') for (const g of tree.groups.filter((x) => inGroup(x.full_path, scope))) out.push(spaceFor(tree, spaceKey('group', g.id))!);
+  for (const p of scopeProjects(tree, scope).filter((p) => p.wiki_enabled !== false && p.wiki_access_level !== 'disabled')) out.push(spaceFor(tree, spaceKey('project', p.id))!);
+  return out;
+}
+
+/** At most this many wiki page lists load at once; each can take long on a large wiki. */
+const wikiListLimit = createLimiter(4);
+export interface WikiListState {
+  space: WikiSpaceMeta;
+  /** Loaded (or stored) pages; null until requested and loaded. */
+  pages: WikiPageMeta[] | null;
+  error: unknown;
+  /** Set while showing the list stored from an earlier visit: when it was saved (ms). */
+  storedAt?: number;
+}
+/**
+ * Page lists for the wiki directory, loaded only for the wikis in `wanted` (those scrolled into
+ * view, or all of them when the user asks), at most four at a time. Shares its cache, and the
+ * lists stored in IndexedDB, with `useWikiSpace`.
+ */
+export function useWikiLists(spaces: WikiSpaceMeta[], wanted: Set<string>): WikiListState[] {
+  const k = useKey();
+  const c = useConnection();
+  const me = useCurrentUser();
+  const userId = canStorePageLists(c) ? me.data?.id : undefined;
+  const storeKey = (space: string) => (userId != null ? pageListKey(c, userId, space) : null);
+  const stored = useQueries({
+    queries: spaces.map((s) => {
+      const sk = wanted.has(s.key) ? storeKey(s.key) : null;
+      return { queryKey: [k, 'wiki-stored', sk], enabled: !!sk, staleTime: Infinity, queryFn: () => readPageList(sk!) };
+    }),
   });
+  const lists = useQueries({
+    queries: spaces.map((s, i) => ({
+      queryKey: wikiPagesKey(k, s.key),
+      enabled: wanted.has(s.key),
+      queryFn: async () => {
+        const got = await wikiListLimit(() => get<WikiPageMeta[]>(s.base));
+        const pages = Array.isArray(got) ? got : [];
+        const sk = storeKey(s.key);
+        if (sk) void savePageList(sk, pages);
+        return pages;
+      },
+      placeholderData: stored[i]?.data?.pages,
+    })),
+  });
+  return spaces.map((space, i) => ({
+    space,
+    pages: lists[i].data ?? null,
+    error: lists[i].error,
+    storedAt: lists[i].isPlaceholderData ? stored[i]?.data?.savedAt : undefined,
+  }));
 }
 /** The signed-in user (demo: the demo user). Used to keep stored data per user. */
 export function useCurrentUser() {

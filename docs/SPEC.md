@@ -110,7 +110,7 @@ src/
     editor/completions.ts /, [[, #, !, @ and : suggestions
     editor/parts.tsx      Popovers, side panel, changes view, template picker
   lib/
-    format.ts, icons.ts, labels.ts, lru.ts
+    format.ts, icons.ts, labels.ts, lru.ts, limit.ts
     markdown/render.ts    Markdown renderer
     markdown/extras.ts    Emoji, highlighting, math, Mermaid
     markdown/sanitize.ts  Cleans GitLab-rendered HTML
@@ -175,7 +175,7 @@ Fan-out limits (protect large instances):
 | Subgroups | 5 pages × 100 |
 | Pipelines | last 14 days, 30 most recently active projects in scope, 1 page each |
 | Events | 15 most recently active projects, 20 each |
-| Group wikis checked | 25 groups; project wikis: 40 projects |
+| Wiki page lists (directory) | Only wikis scrolled into view (first 8 at once), at most 4 requests at a time; *Load and search all wikis* loads the rest |
 | Members: direct grants | 25 subgroups |
 
 ## 6. Routing, scope and views
@@ -225,7 +225,7 @@ Status filter with counts, text filter. The drawer shows jobs grouped by stage a
 Recent commits on the default branch; branches with default, protected and merged badges.
 
 ### Wiki
-Directory of every wiki in scope (group wikis and project wikis) with their pages. Pages and *Open wiki* open the full-screen workspace. *New page* starts a page in the scope's own wiki. Wikis without pages are listed with a shortcut to create the first page. When group wikis are unavailable in live mode, the number of skipped groups is shown.
+Directory of every wiki in scope (group wikis and project wikis) with their pages. The list of wikis comes from the group tree; each wiki's page list loads only when its row scrolls into view (`useWikiLists`, sharing the cache and the stored lists with the workspace), so a scope with many large wikis opens at once. Each wiki shows its first 25 pages and *Show all N pages*. The filter covers loaded wikis and says how many are not loaded yet, with *Load and search all wikis*. Pages and *Open wiki* open the full-screen workspace. *New page* starts a page in the scope's own wiki. Wikis without pages offer *Create the first page*. Group wikis that answer 403 or 404 (no Premium, or turned off) are left out, and in live mode their number is shown.
 
 ### Members
 One row per person: highest role and every place access is granted (the scope including inherited access, plus direct grants in each subgroup), with expiry dates. Filter by text and role.
@@ -255,7 +255,7 @@ The workspace replaces the whole screen (`.wk`, fixed, full viewport). *Portal* 
 
 ### 8.1 Reader
 - **Top bar:** back to portal, page-list toggle, wiki switcher (every group and project wiki in the tree), breadcrumbs, renderer switch (live mode: *Portal* or *GitLab*), full-width toggle, New page, Delete (two-step), Open in GitLab (live), Edit (also the **E** key).
-- **Page list:** nested pages as folders, filter, current page highlighted. Closed by default on phones.
+- **Page list:** nested pages as folders, filter, current page highlighted. Closed by default on phones. Built by `flattenVisible` (`lib/wiki/tree.ts`), which walks only open folders; above 300 rows only the rows in view are drawn, so wikis with thousands of pages stay fast. Browser find-in-page does not see rows out of view; the filter does.
 - **Page:** owner and format, title, slug, word count, reading time, section count, rendered content.
 - **On this page:** headings up to level 3, highlights the section in view. Hidden below 1180 px.
 - **Behaviour:**
@@ -418,8 +418,8 @@ Token scopes: `read_api` for everything read-only; `api` for writes.
 
 | Layer | Location | Covers |
 | --- | --- | --- |
-| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), tables, checks, diff, link resolution, page list updates after writes, least-recently-used limit, demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings) |
-| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer, members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in; a reload shows the stored list at once and then updates it |
+| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), tables, checks, diff, link resolution, page list updates after writes, least-recently-used limit, request limiter, page list rows (`flattenVisible`), demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings) |
+| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer, members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in; a reload shows the stored list at once and then updates it; the wiki directory loads lists as wikis scroll into view; a large page list draws only the rows in view |
 
 Run `npm test` and `npm run e2e` before every merge. New features need a unit test for any logic in `lib/` and an end-to-end step for the user-visible flow.
 

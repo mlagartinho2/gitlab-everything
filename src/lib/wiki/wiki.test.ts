@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkMarkdown } from './checks';
 import { lineDiff } from './diff';
 import { resolveWiki } from './paths';
-import { applyPageChange } from './tree';
+import { applyPageChange, buildPageTree, flattenVisible } from './tree';
 import { applyTableOp, stepCell, tableAt, tableText, tsvToTable } from './tables';
 
 const doc = (s: string) => { const l = s.split('\n'); return { get: (n: number) => l[n], last: l.length - 1 }; };
@@ -72,5 +72,22 @@ describe('applyPageChange', () => {
   });
   it('does not duplicate a page saved under the same slug', () => {
     expect(applyPageChange(pages, { removed: 'home', added: { slug: 'home', title: 'Home 2', format: 'markdown' } })).toHaveLength(2);
+  });
+});
+
+describe('flattenVisible', () => {
+  const m = (slug: string, title = slug) => ({ slug, title, format: 'markdown' });
+  const root = buildPageTree([m('home', 'Home'), m('runbooks/db', 'Database'), m('runbooks/cache', 'Cache'), m('guides/setup', 'Setup')]);
+  const rows = (o: { open?: string[]; current?: string; q?: string }) =>
+    flattenVisible(root, { open: new Set(o.open), current: o.current ?? '', q: o.q ?? '' }).map((r) => '  '.repeat(r.depth) + r.node.path);
+  it('lists home first and keeps folders closed', () => {
+    expect(rows({})).toEqual(['home', 'guides', 'runbooks']);
+  });
+  it('opens folders that are open or hold the current page', () => {
+    expect(rows({ open: ['guides'], current: 'runbooks/db' })).toEqual(['home', 'guides', '  guides/setup', 'runbooks', '  runbooks/cache', '  runbooks/db']);
+  });
+  it('filters by title or path and keeps the folders above a match', () => {
+    expect(rows({ q: 'data' })).toEqual(['runbooks', '  runbooks/db']);
+    expect(rows({ q: 'guides' })).toEqual(['guides', '  guides/setup']);
   });
 });
