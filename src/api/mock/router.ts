@@ -12,14 +12,15 @@ export const demoDb = () => (DB ??= withDemoWikiSettings(buildDemo()));
  * Optional demo settings for trying large, slow wikis, read from localStorage key `gle-demo-wiki`,
  * for example `{"listDelayMs":3000,"extraPages":5000}`. `listDelayMs` delays only the page list
  * (`GET …/wikis`), which on a real GitLab can take up to ~50 s; `extraPages` adds nested pages to
- * the Engineering handbook group wiki. Used by the end-to-end tests.
+ * the Engineering handbook group wiki; `persistLists: true` keeps page lists in IndexedDB as live
+ * mode does. Used by the end-to-end tests.
  */
 export const DEMO_WIKI_KEY = 'gle-demo-wiki';
-export function demoWikiSettings(): { listDelayMs: number; extraPages: number } {
-  let s: { listDelayMs?: unknown; extraPages?: unknown } = {};
+export function demoWikiSettings(): { listDelayMs: number; extraPages: number; persistLists: boolean } {
+  let s: { listDelayMs?: unknown; extraPages?: unknown; persistLists?: unknown } = {};
   try { s = JSON.parse(globalThis.localStorage?.getItem(DEMO_WIKI_KEY) || '{}') || {}; } catch { /* no settings */ }
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
-  return { listDelayMs: n(s.listDelayMs), extraPages: Math.min(n(s.extraPages), 20_000) };
+  return { listDelayMs: n(s.listDelayMs), extraPages: Math.min(n(s.extraPages), 20_000), persistLists: s.persistLists === true };
 }
 function withDemoWikiSettings(db: DemoDb): DemoDb {
   const { extraPages } = demoWikiSettings();

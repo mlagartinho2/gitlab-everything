@@ -84,6 +84,7 @@ src/
     connection.ts         Demo/live settings store (useConnection)
     client.ts             request / get / getAll / write / upload, ApiError, call log
     hooks.ts              QueryClient, Tree and Scope, all data hooks, useWrite
+    pageListCache.ts      Wiki page lists kept in IndexedDB between visits
     mock/data.ts          Deterministic demo company
     mock/router.ts        Answers /api/v4 paths from the demo data
   components/
@@ -109,7 +110,7 @@ src/
     editor/completions.ts /, [[, #, !, @ and : suggestions
     editor/parts.tsx      Popovers, side panel, changes view, template picker
   lib/
-    format.ts, icons.ts, labels.ts
+    format.ts, icons.ts, labels.ts, lru.ts
     markdown/render.ts    Markdown renderer
     markdown/extras.ts    Emoji, highlighting, math, Mermaid
     markdown/sanitize.ts  Cleans GitLab-rendered HTML
@@ -144,7 +145,7 @@ Rules:
 
 **Demo data** (`api/mock/data.ts`) is built from a fixed seed: the same company every time, with dates relative to now. Writes change the in-memory data until the page reloads. Endpoints the demo does not model return 404 with a message saying so.
 
-To try large, slow wikis in demo mode, set `localStorage['gle-demo-wiki']` to JSON such as `{"listDelayMs":8000,"extraPages":2000}`: `listDelayMs` delays only the wiki page lists (`GET …/wikis`), `extraPages` adds nested pages under `library/` to the Engineering handbook group wiki. The end-to-end tests use this.
+To try large, slow wikis in demo mode, set `localStorage['gle-demo-wiki']` to JSON such as `{"listDelayMs":8000,"extraPages":2000}`: `listDelayMs` delays only the wiki page lists (`GET …/wikis`), `extraPages` adds nested pages under `library/` to the Engineering handbook group wiki, and `persistLists: true` keeps page lists in IndexedDB as live mode does. The end-to-end tests use this.
 
 ## 5. API client, caching and writes
 
@@ -248,6 +249,7 @@ The workspace replaces the whole screen (`.wk`, fixed, full viewport). *Portal* 
 **Large wikis.** `GET …/wikis` returns every page in one response and is slow on large wikis (see `docs/design/wiki-performance.md`), so nothing in the workspace waits for it. `useWikiSpace` takes the wiki itself (name, API base) from the group tree and loads the page list separately; `WikiSpace.pages` is `null` until it arrives. Until then:
 - The requested page loads straight away; a wiki opened without a page goes to `home`. If `home` does not exist, the not-found message offers the wiki's first page once the list is known.
 - The page list shows *Loading pages…*, or the error with *Retry*.
+- **Stored lists.** In live mode each page list is kept in IndexedDB (`api/pageListCache.ts`): titles, slugs and formats only, never content, keyed by instance, root group, user (`GET /user`) and wiki, at most 30 lists (least recently used dropped). On the next visit the stored list shows at once with *Page list from 3h ago, updating…* while the fresh list loads, then replaces it; every fresh or patched list is stored again. A page in a stale list that no longer exists shows the not-found message.
 - Links to other pages are never marked as missing and open the page directly; a missing page shows the not-found message with *Create*.
 - In the editor, `[[` suggestions show *Loading pages…* and still offer a new page; the missing-page check is skipped.
 
@@ -409,14 +411,15 @@ Token scopes: `read_api` for everything read-only; `api` for writes.
 - Markdown is escaped before rendering; GitLab HTML goes through DOMPurify; `javascript:` and similar URLs never become links.
 - External links open with `rel="noopener noreferrer"`.
 - Drafts in `localStorage` contain page content. On shared machines users should discard drafts (or the app could add a "clear drafts" control; see roadmap).
+- Wiki page lists (titles and slugs, no content) are kept in IndexedDB after the tab closes, per instance, group and user. Changing the live connection (instance, group or token) or switching to demo removes all of them.
 - The demo mode never makes network requests, apart from Google Fonts in `index.html`.
 
 ## 13. Testing
 
 | Layer | Location | Covers |
 | --- | --- | --- |
-| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), tables, checks, diff, link resolution, page list updates after writes, demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings) |
-| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer, members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in |
+| Unit | `src/**/*.test.ts` | Markdown renderer (safety, structure, source lines, references, links while the page list loads), tables, checks, diff, link resolution, page list updates after writes, least-recently-used limit, demo router (tree, wiki CRUD, issue close, MR approve, large-wiki settings) |
+| End to end | `e2e/*.spec.ts` | Overview, drawers, approve, new issue, scope tree, pipelines drawer, members, API explorer; wiki reader, editor (slash menu, tables, page links, mentions, bold, list continuation, Mermaid, math, find and replace, changes view, drafts, save, task toggle), templates and nested pages, delete, unsaved-changes guard, draft restore after reload, phone-width group tree; with a slow page list: page, start page and editor open before the list, then the tree and suggestions fill in; a reload shows the stored list at once and then updates it |
 
 Run `npm test` and `npm run e2e` before every merge. New features need a unit test for any logic in `lib/` and an end-to-end step for the user-visible flow.
 

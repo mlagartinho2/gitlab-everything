@@ -38,13 +38,13 @@ describe('demo API', () => {
     localStorage.setItem(DEMO_WIKI_KEY, JSON.stringify({ listDelayMs: 2000, extraPages: 250 }));
     try {
       resetDemo();
-      expect(demoWikiSettings()).toEqual({ listDelayMs: 2000, extraPages: 250 });
+      expect(demoWikiSettings()).toEqual({ listDelayMs: 2000, extraPages: 250, persistLists: false });
       expect(demoDb().wikis['g:1'].filter((w) => w.slug.startsWith('library/'))).toHaveLength(250);
       expect(data<unknown[]>('GET', '/groups/1/wikis')).toHaveLength(254);
     } finally {
       localStorage.removeItem(DEMO_WIKI_KEY);
       resetDemo();
     }
-    expect(demoWikiSettings()).toEqual({ listDelayMs: 0, extraPages: 0 });
+    expect(demoWikiSettings()).toEqual({ listDelayMs: 0, extraPages: 0, persistLists: false });
   });
 });

@@ -1,10 +1,11 @@
 import { QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { DAY, HOUR, byDate } from '../lib/format';
 import { applyPageChange } from '../lib/wiki/tree';
 import { get, getAll, groupPath, write } from './client';
 import { connection, useConnection, type Connection } from './connection';
-import type { GitLabEvent, Group, Issue, Member, MergeRequest, Pipeline, Project, WikiPageMeta } from './types';
+import { canStorePageLists, pageListKey, readPageList, savePageList } from './pageListCache';
+import type { GitLabEvent, Group, Issue, Member, MergeRequest, Pipeline, Project, User, WikiPageMeta } from './types';
 
 export const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 60_000, retry: 1, refetchOnWindowFocus: false } },
@@ -192,6 +193,12 @@ export function useWikiSpaces(tree: Tree, scope: Scope) {
     },
   });
 }
+/** The signed-in user (demo: the demo user). Used to keep stored data per user. */
+export function useCurrentUser() {
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'me'], queryFn: () => get<User>('/user'), staleTime: Infinity });
+}
+
 /** Query key of a wiki's page list. */
 export const wikiPagesKey = (conn: string, space: string) => [conn, 'wiki', space];
 
@@ -202,7 +209,17 @@ export const wikiPagesKey = (conn: string, space: string) => [conn, 'wiki', spac
  */
 export function useWikiSpace(tree: Tree | undefined, key: string) {
   const k = useKey();
+  const c = useConnection();
+  const me = useCurrentUser();
   const meta = useMemo(() => (tree ? spaceFor(tree, key) : null), [tree, key]);
+  // The list from an earlier visit, kept in IndexedDB, shows while the fresh one loads.
+  const storeKey = meta && me.data && canStorePageLists(c) ? pageListKey(c, me.data.id, key) : null;
+  const stored = useQuery({
+    queryKey: [k, 'wiki-stored', storeKey],
+    enabled: !!storeKey,
+    staleTime: Infinity,
+    queryFn: () => readPageList(storeKey!),
+  });
   const list = useQuery({
     queryKey: wikiPagesKey(k, key),
     enabled: !!meta,
@@ -210,7 +227,13 @@ export function useWikiSpace(tree: Tree | undefined, key: string) {
       const pages = await get<WikiPageMeta[]>(meta!.base);
       return Array.isArray(pages) ? pages : [];
     },
+    placeholderData: stored.data?.pages,
   });
+  // Keep the stored copy in step with every fresh list, including lists patched after a write.
+  const fresh = list.isPlaceholderData ? undefined : list.data;
+  useEffect(() => {
+    if (storeKey && fresh) void savePageList(storeKey, fresh);
+  }, [storeKey, fresh]);
   const space = useMemo((): WikiSpace | null => (meta ? { ...meta, pages: list.data ?? null } : null), [meta, list.data]);
   return {
     space,
@@ -218,6 +241,8 @@ export function useWikiSpace(tree: Tree | undefined, key: string) {
     unknown: !!tree && !meta,
     listError: list.error,
     retryList: list.refetch,
+    /** When the list shown is the stored one from an earlier visit: when it was saved (ms). */
+    storedAt: list.isPlaceholderData ? stored.data?.savedAt : undefined,
   };
 }
 
@@ -236,7 +261,7 @@ export async function refreshAfterWrite(qc: QueryClient, conn: string, change?: 
   if (change) {
     qc.setQueryData<WikiPageMeta[]>(wikiPagesKey(conn, change.space), (l) => (l ? applyPageChange(l, change) : l));
   }
-  const isWikiList = (q: { queryKey: readonly unknown[] }) => q.queryKey[1] === 'wiki' || q.queryKey[1] === 'wikis';
+  const isWikiList = (q: { queryKey: readonly unknown[] }) => ['wiki', 'wikis', 'wiki-stored'].includes(String(q.queryKey[1]));
   void qc.invalidateQueries({ queryKey: [conn], predicate: isWikiList });
   await qc.invalidateQueries({ queryKey: [conn], predicate: (q) => !isWikiList(q) });
 }
