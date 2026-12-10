@@ -25,6 +25,29 @@ export function buildPageTree(pages: WikiPageMeta[]): PageNode {
 export const sortedChildren = (n: PageNode) =>
   [...n.children.values()].sort((a, b) => Number(b.path === 'home') - Number(a.path === 'home') || (a.page?.title || a.name).localeCompare(b.page?.title || b.name));
 
+export interface TreeRow { node: PageNode; depth: number; open: boolean }
+/**
+ * The rows the page list shows, top to bottom: folders open when in `open`, when they hold the
+ * current page, or while filtering. With a filter `q`, a row shows when its label or path matches
+ * or a row under it does. Closed folders are not walked, so large wikis stay cheap.
+ */
+export function flattenVisible(root: PageNode, opts: { open: Set<string>; current: string; q: string }): TreeRow[] {
+  const ql = opts.q.trim().toLowerCase();
+  const out: TreeRow[] = [];
+  const visit = (n: PageNode, depth: number, into: TreeRow[]) => {
+    for (const c of sortedChildren(n)) {
+      const open = !!ql || opts.open.has(c.path) || opts.current.startsWith(c.path + '/');
+      const sub: TreeRow[] = [];
+      if (c.children.size && open) visit(c, depth + 1, sub);
+      const label = (c.page ? c.page.title : c.name).toLowerCase();
+      if (ql && !label.includes(ql) && !c.path.toLowerCase().includes(ql) && !sub.length) continue;
+      into.push({ node: c, depth, open }, ...sub);
+    }
+  };
+  visit(root, 0, out);
+  return out;
+}
+
 /**
  * A page list after a write: `removed` drops a slug (a delete, or the old slug of a rename) and `added`
  * puts in the saved page. Lets the cached list follow a write without reloading it, which is slow on large wikis.

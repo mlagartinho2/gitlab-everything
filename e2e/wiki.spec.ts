@@ -199,3 +199,34 @@ test('shows the page list from the last visit at once, then updates it', async (
   await expect(page.locator('#wk-tree-loading')).toHaveCount(0);
   await expect(page.locator('#wk-tree-stored')).toHaveCount(0, { timeout: 10_000 });
 });
+
+test('the wiki directory loads page lists as wikis scroll into view', async ({ page }) => {
+  await slowWikiList(page, 1500, 600);
+  await page.goto('/g/1/wiki');
+  await expect(page.locator('tr.click', { hasText: 'Engineering handbook' }).first()).toBeVisible({ timeout: 8000 });
+  await expect(page.locator('tr.grp', { hasText: 'Not loaded yet' }).first()).toBeAttached();
+
+  // A large wiki shows its first pages, then all of them on request.
+  await expect(page.getByRole('button', { name: 'Show all 604 pages' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show all 604 pages' }).click();
+  await expect(page.locator('tr.click', { hasText: 'area 6 topic 100' })).toBeVisible();
+
+  // Filtering says which wikis are not loaded yet, and can load them all.
+  await page.getByPlaceholder('Filter pages').fill('runbook');
+  await expect(page.locator('#wk-dir-unloaded')).toBeVisible();
+  await page.getByRole('button', { name: 'Load and search all wikis' }).click();
+  await expect(page.locator('#wk-dir-unloaded')).toHaveCount(0, { timeout: 20_000 });
+});
+
+test('the page list of a large wiki draws only the rows in view', async ({ page }) => {
+  await slowWikiList(page, 0, 2000);
+  await page.goto('/wiki/group-1/page/home');
+  await expect(page.locator('#wk-tree .pl', { hasText: 'Release process' })).toBeVisible();
+  await page.locator('#wk-pq').fill('topic');
+  await expect(page.locator('#wk-tree [data-rows]')).toBeAttached();
+  expect(Number(await page.locator('#wk-tree [data-rows]').getAttribute('data-rows'))).toBeGreaterThan(2000);
+  expect(await page.locator('#wk-tree .pnode').count()).toBeLessThan(200);
+  // Folders and pages sort by name, so area 9 comes last.
+  await page.locator('.wk-nav').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(page.locator('#wk-tree .pl', { hasText: 'area 9 topic 99' })).toBeVisible();
+});

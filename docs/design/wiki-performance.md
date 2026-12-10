@@ -1,6 +1,6 @@
 # Large wikis: design notes
 
-Status: section 1 in progress (opening pages without waiting for the list is built); sections 2 and 3 proposed, not built.
+Status: section 1 built; sections 2 and 3 proposed, not built.
 
 ## Problem
 
@@ -22,8 +22,8 @@ First check: browser Network tab, confirm the time is spent in `GET …/wikis`.
 
 - Done: render the requested page as soon as `GET …/wikis/:slug` returns; fill the page tree when the list arrives. Editor suggestions and link checks work without the list; wiki writes patch the cached list instead of waiting for a reload.
 - Done: persist each wiki's page list in IndexedDB (titles and slugs only, per user, cleared when the connection changes); show it instantly and revalidate in the background. A page that no longer exists shows a clean 404.
-- Directory: fetch a wiki's list only when it is opened or scrolled into view.
-- Virtualise the page tree for thousands of entries.
+- Done: directory fetches a wiki's list only when it is scrolled into view (or on *Load and search all wikis*), at most 4 at a time.
+- Done: the page tree draws only the rows in view above 300 rows.
 
 ### 2. Prebuilt wiki index (very large wikis)
 
