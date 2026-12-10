@@ -44,7 +44,7 @@ The token is kept in memory. If you tick *Keep the token in this browser tab*, i
 
 ### When GitLab blocks cross-origin requests
 
-GitLab's REST API normally accepts requests from other origins when they carry a token header, so no backend is needed. If your instance sits behind an SSO gateway or blocks it, use a same-origin proxy:
+GitLab's REST and GraphQL APIs normally accept requests from other origins when they carry a token header, so no backend is needed. (If GraphQL is blocked, the portal falls back to REST.) If your instance sits behind an SSO gateway or blocks it, use a same-origin proxy:
 
 - **Development:** set `GITLAB_PROXY_TARGET=https://gitlab.example.com` in `.env.local`, restart `npm run dev`, and enter `/gitlab` as the GitLab URL.
 - **Production:** uncomment the `/gitlab/` block in `nginx.conf` and enter `/gitlab` as the GitLab URL.

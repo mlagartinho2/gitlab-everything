@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { DAY, HOUR, byDate } from '../lib/format';
 import { createLimiter } from '../lib/limit';
 import { applyPageChange } from '../lib/wiki/tree';
-import { get, getAll, groupPath, write } from './client';
+import { get, getAll, graphql, groupPath, write } from './client';
+import { PIPELINES_QUERY, gidNumber, projectGid, toPipeline, type PipelinesResult } from './graphql';
 import { connection, useConnection, type Connection } from './connection';
 import { canStorePageLists, pageListKey, readPageList, savePageList } from './pageListCache';
 import type { GitLabEvent, Group, Issue, Member, MergeRequest, Pipeline, Project, User, WikiPageMeta } from './types';
@@ -77,7 +78,14 @@ export const useIssues = (scope: Scope, state = 'opened') =>
   useGetAll<Issue>(`${scopeBase(scope)}/issues?state=${state}&scope=all&order_by=updated_at`);
 
 export interface PipelineRow extends Pipeline { _project: Project }
-/** Pipelines from the last 14 days, one request per project (the 30 most active in scope). */
+/** Connections whose GitLab refused a GraphQL query this session; they use REST from then on. */
+const graphqlOff = new Set<string>();
+
+/**
+ * Pipelines from the last 14 days for the 30 most active projects in scope. One GraphQL query
+ * for all of them; if GraphQL fails (blocked, older GitLab, timeout), one REST request per project,
+ * and REST for the rest of the session.
+ */
 export function usePipelines(tree: Tree, scope: Scope) {
   const key = useKey();
   return useQuery({
@@ -85,11 +93,27 @@ export function usePipelines(tree: Tree, scope: Scope) {
     queryFn: async () => {
       const ps = scopeProjects(tree, scope).slice(0, 30);
       const since = new Date(Math.floor((Date.now() - 14 * DAY) / HOUR) * HOUR).toISOString();
-      const lists = await Promise.all(ps.map((p) =>
-        getAll<Pipeline>(`/projects/${p.id}/pipelines?updated_after=${encodeURIComponent(since)}&order_by=id&sort=desc`, 1)
-          .then((l) => l.map((x) => ({ ...x, _project: p })))
-          .catch(() => [] as PipelineRow[])));
-      return lists.flat().sort(byDate<PipelineRow>('created_at'));
+      let rows: PipelineRow[] | null = null;
+      if (ps.length && !graphqlOff.has(key)) {
+        try {
+          const r = await graphql<PipelinesResult>(PIPELINES_QUERY, { ids: ps.map((p) => projectGid(p.id)), since });
+          const byId = new Map(ps.map((p) => [p.id, p]));
+          rows = r.projects.nodes.flatMap((n) => {
+            const p = byId.get(gidNumber(n.id));
+            return p ? (n.pipelines?.nodes ?? []).map((x) => ({ ...toPipeline(x, p), _project: p })) : [];
+          });
+        } catch {
+          graphqlOff.add(key);
+        }
+      }
+      if (!rows) {
+        const lists = await Promise.all(ps.map((p) =>
+          getAll<Pipeline>(`/projects/${p.id}/pipelines?updated_after=${encodeURIComponent(since)}&order_by=id&sort=desc`, 1)
+            .then((l) => l.map((x) => ({ ...x, _project: p })))
+            .catch(() => [] as PipelineRow[])));
+        rows = lists.flat();
+      }
+      return rows.sort(byDate<PipelineRow>('created_at'));
     },
   });
 }

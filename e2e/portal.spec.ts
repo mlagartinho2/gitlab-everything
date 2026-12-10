@@ -40,6 +40,9 @@ test('scope tree, pipelines, members and API explorer', async ({ page }) => {
   await page.getByRole('link', { name: 'API explorer', exact: true }).click();
   await page.getByRole('button', { name: 'Send' }).click();
   await expect(page.locator('.resmeta .tag').first()).toHaveText('200');
+  // Pipelines for every project came from one GraphQL query, not one REST call per project.
+  await expect(page.getByText('/graphql PortalPipelines').first()).toBeVisible();
+  await expect(page.getByText(/^\/projects\/\d+\/pipelines\?updated_after/)).toHaveCount(0);
 });
 
 test('on a phone the group tree opens from the menu and closes on navigation', async ({ page }) => {

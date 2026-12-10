@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { connection, type Connection } from './connection';
+import { mockGraphql } from './mock/graphql';
 import { mockRequest } from './mock/router';
 
 export class ApiError extends Error {
@@ -116,6 +117,37 @@ export async function upload<T>(path: string, file: File): Promise<T> {
   record({ method: 'POST', path, status: res.status, ms: Math.round(performance.now() - t0), at: Date.now() });
   if (!res.ok) throw new ApiError(res.status, explain(res.status, data), data);
   return data as T;
+}
+
+/**
+ * One GitLab GraphQL query (`POST /api/graphql`). Throws `ApiError` on an HTTP error and on GraphQL
+ * errors, so callers can fall back to REST. Shown in the call log as `POST /graphql <operation>`.
+ */
+export async function graphql<T>(query: string, variables: Record<string, unknown> = {}, c: Connection = connection.get()): Promise<T> {
+  const op = /^\s*query\s+(\w+)/.exec(query)?.[1] ?? 'query';
+  const t0 = performance.now();
+  let status: number, data: unknown;
+  if (c.mode === 'demo') ({ status, data } = await mockGraphql(query, variables));
+  else {
+    let res: Response;
+    try {
+      res = await fetch(c.base.replace(/\/+$/, '') + '/api/graphql', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, variables }),
+      });
+    } catch {
+      throw new ApiError(0, `Could not reach ${c.base} for a GraphQL query.`);
+    }
+    status = res.status;
+    const text = await res.text();
+    try { data = text ? JSON.parse(text) : ''; } catch { data = text; }
+  }
+  record({ method: 'POST', path: `/graphql ${op}`, status, ms: Math.round(performance.now() - t0), at: Date.now() });
+  if (status >= 400) throw new ApiError(status, explain(status, data), data);
+  const body = data as { data?: T; errors?: { message?: string }[] } | null;
+  if (!body || body.errors?.length || !body.data) throw new ApiError(status, `GraphQL query ${op} failed: ${body?.errors?.map((e) => e.message).join('; ') || 'no data'}`, data);
+  return body.data;
 }
 
 export const enc = encodeURIComponent;

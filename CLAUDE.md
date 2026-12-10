@@ -6,11 +6,11 @@ A web portal over the GitLab REST API for one top-level group and all its nested
 
 ## Ground rules (decided, don't change without asking)
 
-- **Browser only.** No backend: the user pastes a GitLab personal access token on the Connection page and the browser calls `/api/v4` directly. Anything that needs a server (the AI gateway, shared caches, indexes) is a separate service; see `docs/design/`.
+- **Browser only.** No backend: the user pastes a GitLab personal access token on the Connection page and the browser calls `/api/v4` (and `/api/graphql` where one query replaces many REST calls, with a REST fallback) directly. Anything that needs a server (the AI gateway, shared caches, indexes) is a separate service; see `docs/design/`.
 - **Own components, no UI library.** Styling is `src/styles/app.css` with design tokens; reuse the existing classes (`panel`, `tbl`, `tag`, `btn`, `tb`, `seg`).
 - **No modal dialogs for the wiki.** Reading and editing use the full screen (`/wiki/:space/...`). Confirmations go in inline banners.
 - **Only what the GitLab API provides.** No invented features such as wiki page history.
-- **Demo mode must keep working.** `src/api/mock/router.ts` mimics `/api/v4` response shapes; every new endpoint the UI calls needs a mock route, so the app and the tests run without a GitLab.
+- **Demo mode must keep working.** `src/api/mock/router.ts` mimics `/api/v4` response shapes; every new endpoint the UI calls needs a mock route, and every GraphQL query one in `src/api/mock/graphql.ts`, so the app and the tests run without a GitLab.
 
 ## Commands
 
@@ -34,7 +34,7 @@ Two TypeScript versions on purpose: TS 7 type-checks; TS 6 (`typescript`) stays 
 
 ## Where things live
 
-- `src/api/` – `client.ts` (fetch, pagination, errors), `hooks.ts` (all data access as TanStack Query hooks), `connection.ts` (base URL, token, demo/live), `types.ts`, `mock/` (demo data and router).
+- `src/api/` – `client.ts` (fetch, pagination, errors, `graphql()`), `graphql.ts` (queries and their mapping to REST shapes), `hooks.ts` (all data access as TanStack Query hooks), `connection.ts` (base URL, token, demo/live), `types.ts`, `mock/` (demo data and router).
 - `src/layout/` – shell, top bar, group tree (the scope selector).
 - `src/views/` – one file per portal view; `registry.ts` decides which views exist for groups vs projects.
 - `src/wiki/` – `WikiWorkspace` (routes), `Reader`, `Editor`, `editor/` (CodeMirror setup, commands, completions).
