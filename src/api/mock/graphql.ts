@@ -50,5 +50,37 @@ export function resolve(query: string, variables: Record<string, unknown>): GqlR
     const end = start + nodes.length;
     return { status: 200, data: { data: { group: { groupMembers: { pageInfo: { hasNextPage: end < all.length, endCursor: String(end) }, nodes } } } } };
   }
+  if (op === 'PortalGroupTree') {
+    const path = String(variables.path ?? '');
+    const root = D.groups.find((x) => x.full_path === path);
+    if (!root) return { status: 200, data: { data: { group: null } } };
+    const under = (fp: string) => fp.startsWith(path + '/');
+    const gid = (id: number) => `gid://gitlab/Group/${id}`;
+    const group = (g: (typeof D.groups)[number]) => ({
+      id: gid(g.id), name: g.name, path: g.path, fullPath: g.full_path, fullName: g.full_name ?? null, description: g.description ?? null,
+      visibility: g.visibility ?? null, webUrl: g.web_url, parent: g.parent_id ? { id: gid(g.parent_id) } : null,
+    });
+    // Cursors are offsets; pages are 100 like GitLab's, or `first` when a test asks for smaller ones.
+    const page = <T,>(all: T[], after: unknown) => {
+      const start = after ? Number(after) : 0, size = Math.min(Number(variables.first ?? 100), 100);
+      const nodes = all.slice(start, start + size), end = start + nodes.length;
+      return { pageInfo: { hasNextPage: end < all.length, endCursor: String(end) }, nodes };
+    };
+    const out: Record<string, unknown> = group(root);
+    if (variables.withGroups !== false) {
+      out.descendantGroups = page(D.groups.filter((g) => under(g.full_path)).sort((a, b) => a.name.localeCompare(b.name)).map(group), variables.groupsAfter);
+    }
+    if (variables.withProjects !== false) {
+      const ps = D.projects.filter((p) => under(p.path_with_namespace)).sort((a, b) => b.last_activity_at.localeCompare(a.last_activity_at));
+      out.projects = page(ps.map((p) => ({
+        id: `gid://gitlab/Project/${p.id}`, name: p.name, path: p.path, fullPath: p.path_with_namespace, nameWithNamespace: p.name_with_namespace ?? null,
+        description: p.description ?? null, visibility: p.visibility ?? null, webUrl: p.web_url, lastActivityAt: p.last_activity_at,
+        openIssuesCount: p.open_issues_count ?? null, topics: p.topics ?? [], wikiEnabled: p.wiki_enabled ?? true,
+        namespace: { id: gid(p.namespace.id), name: p.namespace.name, path: p.namespace.path, fullPath: p.namespace.full_path },
+        repository: { rootRef: p.default_branch ?? null },
+      })), variables.projectsAfter);
+    }
+    return { status: 200, data: { data: { group: out } } };
+  }
   return { status: 200, data: { errors: [{ message: `The demo does not model the GraphQL query ${op ?? '(unnamed)'}.` }] } };
 }
