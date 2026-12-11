@@ -8,7 +8,7 @@ The full specification, written for implementing future enhancements, is in [doc
 
 ## Quick start
 
-Requirements: Node.js 22.22 or newer (Node 26 LTS recommended).
+Requirements: Node.js 22.22 or newer (Node 26 LTS recommended). Node 25 works too (lint, tests, build and e2e pass on 25.8.2), but `npm install` prints `EBADENGINE` warnings because jsdom and Vitest only list even-numbered Node lines; the warnings are harmless. Node 25 reached end of life on 1 June 2026, so move to Node 26 when you can.
 
 ```bash
 npm install
