@@ -3,7 +3,7 @@
  * many REST requests, and the mapping of their results to the REST shapes in `types.ts`, so the
  * views do not care which API answered. Field names checked against the gitlab.com schema (Dec 2026).
  */
-import type { Member, Pipeline, PipelineStatus, Project, User } from './types';
+import type { Group, Member, Pipeline, PipelineStatus, Project, User } from './types';
 
 /** Numeric id from a global id such as `gid://gitlab/Ci::Pipeline/123`. */
 export const gidNumber = (gid: string) => Number(gid.slice(gid.lastIndexOf('/') + 1));
@@ -87,3 +87,64 @@ export function splitGroupMembers(scopePath: string, nodes: GqlMember[]): { all:
   }
   return { all: [...all.values()], bySubgroup };
 }
+
+/**
+ * The group tree: the root group, every descendant group and every unarchived project in them, in
+ * one paginated query. Each request brings the next 100 groups and the next 100 projects; a
+ * connection that has no more pages is left out with `@include`, so the requests stop as soon as
+ * the longer list is done. `rootRef` is the default branch (GitLab caches it, as REST does).
+ */
+export const GROUP_TREE_QUERY = `query PortalGroupTree($path: ID!, $groupsAfter: String, $projectsAfter: String, $withGroups: Boolean = true, $withProjects: Boolean = true) {
+  group(fullPath: $path) {
+    id name path fullPath fullName description visibility webUrl parent { id }
+    descendantGroups(first: 100, after: $groupsAfter) @include(if: $withGroups) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id name path fullPath fullName description visibility webUrl parent { id } }
+    }
+    projects(includeSubgroups: true, includeArchived: false, sort: ACTIVITY_DESC, first: 100, after: $projectsAfter) @include(if: $withProjects) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        id name path fullPath nameWithNamespace description visibility webUrl lastActivityAt openIssuesCount topics wikiEnabled
+        namespace { id name path fullPath }
+        repository { rootRef }
+      }
+    }
+  }
+}`;
+export interface PageInfo { hasNextPage: boolean; endCursor: string | null }
+export interface GqlGroup {
+  id: string; name: string; path: string; fullPath: string; fullName?: string | null; description?: string | null;
+  visibility?: string | null; webUrl: string; parent: { id: string } | null;
+}
+export interface GqlProject {
+  id: string; name: string; path: string; fullPath: string; nameWithNamespace?: string | null; description?: string | null;
+  visibility?: string | null; webUrl: string; lastActivityAt: string; openIssuesCount?: number | null; topics?: string[] | null;
+  wikiEnabled?: boolean | null; namespace: { id: string; name: string; path: string; fullPath: string } | null;
+  repository: { rootRef: string | null } | null;
+}
+export interface GroupTreeResult {
+  group: (GqlGroup & {
+    descendantGroups?: { pageInfo: PageInfo; nodes: GqlGroup[] } | null;
+    projects?: { pageInfo: PageInfo; nodes: GqlProject[] } | null;
+  }) | null;
+}
+
+/** A GraphQL group in the REST shape. */
+export const toGroup = (g: GqlGroup): Group => ({
+  id: gidNumber(g.id), name: g.name, path: g.path, full_path: g.fullPath, full_name: g.fullName ?? undefined,
+  parent_id: g.parent ? gidNumber(g.parent.id) : null, description: g.description ?? null, visibility: g.visibility ?? undefined, web_url: g.webUrl,
+});
+
+/**
+ * A GraphQL project in the REST shape. GraphQL has no `wiki_access_level`; `wikiEnabled` (for the
+ * current user) stands in for it. Projects in a group tree always live in a group namespace.
+ */
+export const toProject = (p: GqlProject): Project => ({
+  id: gidNumber(p.id), name: p.name, path: p.path, path_with_namespace: p.fullPath, name_with_namespace: p.nameWithNamespace ?? undefined,
+  description: p.description ?? null,
+  namespace: p.namespace
+    ? { id: gidNumber(p.namespace.id), name: p.namespace.name, path: p.namespace.path, kind: 'group', full_path: p.namespace.fullPath }
+    : { id: 0, name: '', path: '', kind: 'group', full_path: p.fullPath.slice(0, p.fullPath.lastIndexOf('/')) },
+  default_branch: p.repository?.rootRef ?? undefined, visibility: p.visibility ?? undefined, open_issues_count: p.openIssuesCount ?? undefined,
+  last_activity_at: p.lastActivityAt, web_url: p.webUrl, topics: p.topics ?? [], wiki_enabled: p.wikiEnabled ?? undefined,
+});

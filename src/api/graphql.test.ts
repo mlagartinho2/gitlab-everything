@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { GROUP_MEMBERS_QUERY, PIPELINES_QUERY, gidNumber, projectGid, splitGroupMembers, toPipeline, type GqlMember, type GroupMembersResult, type PipelinesResult } from './graphql';
-import { memberRows } from './hooks';
+import { callLog } from './client';
+import {
+  GROUP_MEMBERS_QUERY, GROUP_TREE_QUERY, PIPELINES_QUERY, gidNumber, projectGid, splitGroupMembers, toGroup, toPipeline, toProject,
+  type GqlMember, type GroupMembersResult, type GroupTreeResult, type PipelinesResult,
+} from './graphql';
+import { loadTree, memberRows } from './hooks';
 import { resolve } from './mock/graphql';
 import { demoDb, resetDemo, route } from './mock/router';
-import type { Member, Pipeline } from './types';
+import type { Group, Member, Pipeline, Project } from './types';
 
 describe('GraphQL mapping', () => {
   it('reads numeric ids from global ids', () => {
@@ -65,5 +69,50 @@ describe('demo GraphQL', () => {
       expect(viaRest.length).toBeGreaterThan(0);
       expect(shape(viaGraphql)).toEqual(shape(viaRest));
     }
+  });
+});
+
+describe('group tree via GraphQL', () => {
+  beforeEach(() => resetDemo());
+  it('maps groups and projects to the REST shape', () => {
+    expect(toGroup({
+      id: 'gid://gitlab/Group/4', name: 'Web', path: 'web', fullPath: 'acme/web', fullName: 'Acme / Web', description: null,
+      visibility: 'internal', webUrl: 'https://g/groups/acme/web', parent: { id: 'gid://gitlab/Group/1' },
+    })).toEqual({ id: 4, name: 'Web', path: 'web', full_path: 'acme/web', full_name: 'Acme / Web', parent_id: 1, description: null, visibility: 'internal', web_url: 'https://g/groups/acme/web' });
+    expect(toProject({
+      id: 'gid://gitlab/Project/12', name: 'api', path: 'api', fullPath: 'acme/web/api', nameWithNamespace: 'Acme / Web / api', description: 'x',
+      visibility: 'private', webUrl: 'https://g/acme/web/api', lastActivityAt: '2026-12-01T10:00:00Z', openIssuesCount: 3, topics: ['go'], wikiEnabled: false,
+      namespace: { id: 'gid://gitlab/Group/4', name: 'Web', path: 'web', fullPath: 'acme/web' }, repository: { rootRef: 'master' },
+    })).toEqual({
+      id: 12, name: 'api', path: 'api', path_with_namespace: 'acme/web/api', name_with_namespace: 'Acme / Web / api', description: 'x',
+      namespace: { id: 4, name: 'Web', path: 'web', kind: 'group', full_path: 'acme/web' }, default_branch: 'master', visibility: 'private',
+      open_issues_count: 3, last_activity_at: '2026-12-01T10:00:00Z', web_url: 'https://g/acme/web/api', topics: ['go'], wiki_enabled: false,
+    });
+  });
+
+  it('pages through the demo group tree and finds what the REST endpoints return', () => {
+    const D = demoDb();
+    for (const g of D.groups) {
+      const groups: Group[] = [], projects: Project[] = [];
+      const vars: Record<string, unknown> = { path: g.full_path, first: 3 };
+      do {
+        const r = resolve(GROUP_TREE_QUERY, vars).data as { data: GroupTreeResult };
+        const t = r.data.group!;
+        expect(toGroup(t)).toEqual(g);
+        if (t.descendantGroups) { groups.push(...t.descendantGroups.nodes.map(toGroup)); vars.withGroups = t.descendantGroups.pageInfo.hasNextPage; vars.groupsAfter = t.descendantGroups.pageInfo.endCursor; }
+        if (t.projects) { projects.push(...t.projects.nodes.map(toProject)); vars.withProjects = t.projects.pageInfo.hasNextPage; vars.projectsAfter = t.projects.pageInfo.endCursor; }
+      } while (vars.withGroups || vars.withProjects);
+      const byId = <T extends { id: number }>(l: T[]) => [...l].sort((a, b) => a.id - b.id);
+      expect(byId(groups)).toEqual(byId(route('GET', `/groups/${g.id}/descendant_groups`).data as Group[]));
+      expect(projects).toEqual(route('GET', `/groups/${g.id}/projects?include_subgroups=true`).data as Project[]);
+    }
+  });
+
+  it('loads the tree with GraphQL requests only', async () => {
+    callLog.clear();
+    const tree = await loadTree(demoDb().groups[0].full_path, 'test-graphql');
+    expect(tree.groups.length).toBe(demoDb().groups.length);
+    expect(tree.projects.length).toBe(demoDb().projects.length);
+    expect(callLog.get().map((c) => c.path)).toEqual(['/graphql PortalGroupTree']);
   });
 });

@@ -4,7 +4,10 @@ import { DAY, HOUR, byDate } from '../lib/format';
 import { createLimiter } from '../lib/limit';
 import { applyPageChange } from '../lib/wiki/tree';
 import { get, getAll, graphql, groupPath, write } from './client';
-import { GROUP_MEMBERS_QUERY, PIPELINES_QUERY, gidNumber, projectGid, splitGroupMembers, toPipeline, type GqlMember, type GroupMembersResult, type PipelinesResult } from './graphql';
+import {
+  GROUP_MEMBERS_QUERY, GROUP_TREE_QUERY, PIPELINES_QUERY, gidNumber, projectGid, splitGroupMembers, toGroup, toPipeline, toProject,
+  type GqlMember, type GroupMembersResult, type GroupTreeResult, type PipelinesResult,
+} from './graphql';
 import { connection, useConnection, type Connection } from './connection';
 import { canStorePageLists, pageListKey, readPageList, savePageList } from './pageListCache';
 import type { GitLabEvent, Group, Issue, Member, MergeRequest, Pipeline, Project, User, WikiPageMeta } from './types';
@@ -42,18 +45,67 @@ export const relPath = (tree: Tree | undefined, p?: string) => {
   return !r || p === r ? p : p.startsWith(r + '/') ? p.slice(r.length + 1) : p;
 };
 
-export async function loadTree(root: string): Promise<Tree> {
+/** Connections whose GitLab refused a GraphQL query this session; they use REST from then on. */
+const graphqlOff = new Set<string>();
+
+/** Pages of 100 the group tree reads at most: 1,000 subgroups and 1,000 projects. */
+const TREE_PAGES = 10;
+
+/**
+ * The root group with all its subgroups and unarchived projects. One GraphQL query, repeated with
+ * cursors while either list has more pages; if GraphQL fails, the REST calls (root group, then
+ * descendant groups and projects), and REST for the rest of the session.
+ */
+export async function loadTree(root: string, key = connKey(connection.get())): Promise<Tree> {
+  if (!graphqlOff.has(key)) {
+    try {
+      return await loadTreeGraphql(root);
+    } catch {
+      graphqlOff.add(key);
+    }
+  }
   const g = await get<Group>(groupPath(root));
   const [groups, projects] = await Promise.all([
-    getAll<Group>(`${groupPath(g.id)}/descendant_groups?all_available=true`, 5),
-    getAll<Project>(`${groupPath(g.id)}/projects?include_subgroups=true&archived=false&order_by=last_activity_at`, 10),
+    getAll<Group>(`${groupPath(g.id)}/descendant_groups?all_available=true`, TREE_PAGES),
+    getAll<Project>(`${groupPath(g.id)}/projects?include_subgroups=true&archived=false&order_by=last_activity_at`, TREE_PAGES),
   ]);
-  return { root: g, groups: [g, ...groups], projects, projMap: new Map(projects.map((p) => [p.id, p])) };
+  return treeOf(g, groups, projects);
+}
+
+const treeOf = (root: Group, groups: Group[], projects: Project[]): Tree =>
+  ({ root, groups: [root, ...groups], projects, projMap: new Map(projects.map((p) => [p.id, p])) });
+
+async function loadTreeGraphql(root: string): Promise<Tree> {
+  // GraphQL finds groups by path only; a numeric root costs one REST call to learn its path.
+  const path = /^\d+$/.test(root) ? (await get<Group>(groupPath(root))).full_path : root;
+  const groups: Group[] = [], projects: Project[] = [];
+  let rootGroup: Group | null = null;
+  const vars: Record<string, unknown> = { path, withGroups: true, withProjects: true, groupsAfter: null, projectsAfter: null };
+  for (let round = 0; round < TREE_PAGES && (vars.withGroups || vars.withProjects); round++) {
+    const { group } = await graphql<GroupTreeResult>(GROUP_TREE_QUERY, vars);
+    if (!group) throw new Error(`GraphQL found no group ${path}.`);
+    rootGroup ??= toGroup(group);
+    if (vars.withGroups) {
+      const c = group.descendantGroups;
+      if (!c) throw new Error('GraphQL returned no descendant groups.');
+      groups.push(...c.nodes.map(toGroup));
+      vars.withGroups = c.pageInfo.hasNextPage;
+      vars.groupsAfter = c.pageInfo.endCursor;
+    }
+    if (vars.withProjects) {
+      const c = group.projects;
+      if (!c) throw new Error('GraphQL returned no projects.');
+      projects.push(...c.nodes.map(toProject));
+      vars.withProjects = c.pageInfo.hasNextPage;
+      vars.projectsAfter = c.pageInfo.endCursor;
+    }
+  }
+  return treeOf(rootGroup!, groups, projects);
 }
 
 export function useTree() {
   const c = useConnection();
-  return useQuery({ queryKey: [connKey(c), 'tree'], queryFn: () => loadTree(c.root), staleTime: 5 * 60_000 });
+  return useQuery({ queryKey: [connKey(c), 'tree'], queryFn: () => loadTree(c.root, connKey(c)), staleTime: 5 * 60_000 });
 }
 
 export function scopeProjects(tree: Tree, scope: Scope): Project[] {
@@ -78,8 +130,6 @@ export const useIssues = (scope: Scope, state = 'opened') =>
   useGetAll<Issue>(`${scopeBase(scope)}/issues?state=${state}&scope=all&order_by=updated_at`);
 
 export interface PipelineRow extends Pipeline { _project: Project }
-/** Connections whose GitLab refused a GraphQL query this session; they use REST from then on. */
-const graphqlOff = new Set<string>();
 
 /**
  * Pipelines from the last 14 days for the 30 most active projects in scope. One GraphQL query

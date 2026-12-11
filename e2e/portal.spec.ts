@@ -46,6 +46,9 @@ test('scope tree, pipelines, members and API explorer', async ({ page }) => {
   // Members of the group and all its subgroups came from GraphQL too.
   await expect(page.getByText('/graphql PortalGroupMembers').first()).toBeVisible();
   await expect(page.getByText(/^\/groups\/\d+\/members$/)).toHaveCount(0);
+  // So did the group tree: groups and projects in one query, no REST tree calls.
+  await expect(page.getByText('/graphql PortalGroupTree').first()).toBeVisible();
+  await expect(page.getByText(/^\/groups\/\d+\/(descendant_groups\?|projects\?include_subgroups)/)).toHaveCount(0);
 });
 
 test('on a phone the group tree opens from the menu and closes on navigation', async ({ page }) => {
