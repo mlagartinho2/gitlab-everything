@@ -28,7 +28,7 @@ Before calling work done: `npm run lint && npm test && npm run build`, and `npm 
 
 ## Stack
 
-React 19, TypeScript strict, Vite 8, React Router 8 (declarative `BrowserRouter`; import from `react-router`, never `react-router-dom`), TanStack Query 5, CodeMirror 6 for the wiki editor, highlight.js, KaTeX, Mermaid (lazy), DOMPurify. Node 22.22+.
+React 19, TypeScript strict, Vite 8, React Router 8 (declarative `BrowserRouter`; import from `react-router`, never `react-router-dom`), TanStack Query 5, CodeMirror 6 for the wiki editor, highlight.js, KaTeX, Mermaid (lazy), DOMPurify. Node 22.22+ (22, 24 and 26 LTS; 25 also works, with harmless `EBADENGINE` warnings from jsdom and Vitest on install).
 
 Two TypeScript versions on purpose: TS 7 type-checks; TS 6 (`typescript`) stays only because typescript-eslint doesn't support TS 7 yet. Don't "fix" this by removing one.
 

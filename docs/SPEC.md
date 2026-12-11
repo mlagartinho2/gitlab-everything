@@ -528,7 +528,7 @@ Add `[method, path, description, 1?]` to `CATALOG` in `views/ApiExplorer.tsx`. U
   - Do not read or write `ref.current` during render. Keep "latest value" refs up to date in a `useLayoutEffect`, as `EditorBody` does for CodeMirror's callbacks.
   - Do not call `setState` synchronously in an effect body. Derive the value during render (`Reader` keeps GitLab's HTML together with the source it was made from), adjust state while rendering when an input changes (`GroupTree`), or read it once in a `useState` initialiser (the editor's draft offer).
   - Keep render pure: no `Date.now()` or `Math.random()` in render; use a timestamp from the data, such as TanStack Query's `dataUpdatedAt`.
-- Node 22.22 or newer (the `engines` field). `overrides.minimatch` in `package.json` pins a patched minimatch under ESLint's dependencies; remove it once `npm audit` is clean without it.
+- Node 22.22 or newer (the `engines` field). On Node 25 (end of life since June 2026) lint, tests, build and e2e pass (checked on 25.8.2), but jsdom and Vitest declare `^22 || ^24 || >=26`, so `npm install` warns with `EBADENGINE`; keep `engines` as it is and don't set `engine-strict`. `overrides.minimatch` in `package.json` pins a patched minimatch under ESLint's dependencies; remove it once `npm audit` is clean without it.
 - Pure helpers go to `lib/` with unit tests.
 - Styling lives in `styles/app.css` using tokens; prefer existing classes (`panel`, `tbl`, `tag`, `btn`, `tb`, `seg`) over new ones.
 - User-facing text: sentence case, active voice, no jargon where a plain word exists.
